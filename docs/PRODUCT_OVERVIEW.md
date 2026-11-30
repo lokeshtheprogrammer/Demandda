@@ -149,48 +149,48 @@ Use verified outcomes to improve future recommendations and opportunity ranking.
 
 Demandda is designed to support businesses across multiple industries:
 
-| Industry | Potential Use Case |
-|---|---|
+| Industry                        | Potential Use Case                                      |
+| ------------------------------- | ------------------------------------------------------- |
 | Taxation and Financial Services | Customer discovery and professional service acquisition |
-| Real Estate | Buyer discovery and commercial partnerships |
-| Software and IT Services | Project discovery and B2B acquisition |
-| Agriculture and Nurseries | Wholesale buyers and procurement opportunities |
-| Manufacturing | Distribution and supply opportunities |
-| Retail and E-commerce | Product demand and customer acquisition |
-| Professional Services | Client discovery and appointment generation |
-| Logistics | Commercial requirements and distribution partnerships |
+| Real Estate                     | Buyer discovery and commercial partnerships             |
+| Software and IT Services        | Project discovery and B2B acquisition                   |
+| Agriculture and Nurseries       | Wholesale buyers and procurement opportunities          |
+| Manufacturing                   | Distribution and supply opportunities                   |
+| Retail and E-commerce           | Product demand and customer acquisition                 |
+| Professional Services           | Client discovery and appointment generation             |
+| Logistics                       | Commercial requirements and distribution partnerships   |
 
 Industry-specific behavior should be implemented through configuration, business knowledge, policies, and integrations rather than hardcoded changes to the universal platform.
 
 ## Core Product Modules
 
-| Module | Responsibility |
-|---|---|
+| Module      | Responsibility                                         |
+| ----------- | ------------------------------------------------------ |
 | AI Employee | Natural-language business objectives and agent control |
-| Discover | Market demand and commercial opportunity discovery |
-| Strategy | Growth planning, simulations, and experiments |
-| Engage | Business proposals, content, and approval workflows |
-| Convert | Lead qualification and customer conversion |
-| Analyze | Revenue attribution and commercial performance |
+| Discover    | Market demand and commercial opportunity discovery     |
+| Strategy    | Growth planning, simulations, and experiments          |
+| Engage      | Business proposals, content, and approval workflows    |
+| Convert     | Lead qualification and customer conversion             |
+| Analyze     | Revenue attribution and commercial performance         |
 
 ## Planned Technical Architecture
 
 Demandda follows a modular, multi-tenant architecture designed for maintainability, extensibility, security, and independent deployment.
 
-| Layer | Technology |
-|---|---|
-| Frontend | Next.js, React, TypeScript |
-| UI | Tailwind CSS, reusable accessible components |
-| Backend | Node.js, TypeScript |
-| Database | PostgreSQL |
-| ORM | Prisma |
-| Vector Intelligence | pgvector |
-| Background Processing | Redis, BullMQ |
-| Artificial Intelligence | Provider-independent LLM gateway |
-| Knowledge Retrieval | Retrieval-Augmented Generation |
-| Integrations | REST APIs, Webhooks, MCP |
-| Infrastructure | Docker and environment-based deployment |
-| Testing | Unit, integration, security, and end-to-end testing |
+| Layer                   | Technology                                          |
+| ----------------------- | --------------------------------------------------- |
+| Frontend                | Next.js, React, TypeScript                          |
+| UI                      | Tailwind CSS, reusable accessible components        |
+| Backend                 | Node.js, TypeScript                                 |
+| Database                | PostgreSQL                                          |
+| ORM                     | Prisma                                              |
+| Vector Intelligence     | pgvector                                            |
+| Background Processing   | Redis, BullMQ                                       |
+| Artificial Intelligence | Provider-independent LLM gateway                    |
+| Knowledge Retrieval     | Retrieval-Augmented Generation                      |
+| Integrations            | REST APIs, Webhooks, MCP                            |
+| Infrastructure          | Docker and environment-based deployment             |
+| Testing                 | Unit, integration, security, and end-to-end testing |
 
 The detailed implementation architecture is governed by the Master Technical PRD.
 

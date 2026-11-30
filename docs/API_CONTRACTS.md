@@ -25,3 +25,6 @@ The web app proxies browser sign-in, callback, logout and workspace creation on 
 - `PUT /api/v1/workspaces/{id}/twin/profile` accepts an owner or administrator's industry, optional website, description, region and restriction lists, and expected version as a decimal string. Version `0` creates a profile. Edits use the last returned version.
 
 Mutations require the active session, matching Origin and CSRF token. A stale edit returns 409. Successful writes create tenant-scoped audit events. A website URL is stored without network access.
+
+- `GET /api/v1/workspaces/{id}/twin/offerings` lists up to 100 active catalog entries for an authorized workspace member.
+- `POST /api/v1/workspaces/{id}/twin/offerings` allows owners and administrators to add an offering with a SKU, category, unit, currency, optional price range and optional minimum order quantity. Prices enter as decimal strings and return as integer micro-unit strings. Blank price bounds stay unknown. A repeated SKU returns 409.

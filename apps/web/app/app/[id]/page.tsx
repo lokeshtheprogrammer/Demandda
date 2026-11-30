@@ -49,6 +49,9 @@ export default async function WorkspaceHome({
       </nav>
       <h1>{workspace.name}</h1>
       <p>Your role is {workspace.role.toLocaleLowerCase("en")}.</p>
+      <p>
+        <Link href={`/app/${id}/offerings`}>View offerings</Link>
+      </p>
       {["OWNER", "ADMIN"].includes(workspace.role) && (
         <Link href={`/app/${id}/team`}>Manage team</Link>
       )}

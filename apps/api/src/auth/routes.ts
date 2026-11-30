@@ -1,3 +1,4 @@
+import { registerOfferings } from "./offering-routes.js";
 import { registerTeam } from "./team-routes.js";
 import { registerBusinessProfile } from "./business-profile-routes.js";
 import type { FastifyAdapter } from "@nestjs/platform-fastify";
@@ -32,6 +33,7 @@ export function registerAuth(
   registerWorkspaces(adapter, store, config?.appOrigin);
   registerBusinessProfile(adapter, store, config?.appOrigin);
   registerTeam(adapter, store, config?.appOrigin);
+  registerOfferings(adapter, store, config?.appOrigin);
   let provider: Promise<oidc.Configuration> | undefined;
   const discover = () =>
     (provider ??= oidc

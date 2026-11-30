@@ -467,6 +467,76 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   );
   assert.equal(auditedTeamChanges.rows[0].count, 2);
 
+  const offeringsUrl = workspaces + "/" + workspaceId + "/twin/offerings";
+  const newOffering = {
+    sku: "plant-001",
+    name: "Commercial planter",
+    description: "",
+    category: "Plants",
+    unitCode: "plant",
+    currency: "INR",
+    minOrder: "10.5",
+    priceMin: "249.000001",
+    priceMax: "250.10",
+  };
+  const offering = (cookie, payload) =>
+    app.inject({
+      url: offeringsUrl,
+      method: payload ? "POST" : "GET",
+      headers: {
+        cookie,
+        origin,
+        "x-csrf-token":
+          cookie === secondCookie
+            ? secondSession.csrfToken
+            : signedIn.csrfToken,
+      },
+      payload,
+    });
+  assert.deepEqual((await offering(rotatedCookie)).json(), { data: [] });
+  assert.equal((await offering(secondCookie)).statusCode, 404);
+  assert.equal(
+    (await offering(rotatedCookie, { ...newOffering, priceMax: "2.49" }))
+      .statusCode,
+    422,
+  );
+  assert.equal(
+    (await offering(rotatedCookie, { ...newOffering, priceMin: "2e2" }))
+      .statusCode,
+    422,
+  );
+  const createdOffering = await offering(rotatedCookie, newOffering);
+  assert.equal(createdOffering.statusCode, 201, createdOffering.payload);
+  const persistedOffering = (await offering(rotatedCookie)).json().data[0];
+  assert.equal(persistedOffering.priceMinMicro, "249000001");
+  assert.equal(persistedOffering.priceMaxMicro, "250100000");
+  assert.equal(persistedOffering.minOrder, "10.500000");
+  assert.equal(
+    (await offering(rotatedCookie, { ...newOffering, sku: "PLANT-001" }))
+      .statusCode,
+    409,
+  );
+  assert.equal(
+    (
+      await offering(rotatedCookie, {
+        ...newOffering,
+        sku: "unknown",
+        priceMin: "",
+        priceMax: "",
+      })
+    ).statusCode,
+    201,
+  );
+  assert.equal(
+    (await offering(rotatedCookie))
+      .json()
+      .data.find((item) => item.sku === "UNKNOWN").priceMinMicro,
+    null,
+  );
+  await assert.rejects(runtime.query("SELECT * FROM business_offering"), {
+    code: "42501",
+  });
+
   await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [
     workspaceId,
   ]);

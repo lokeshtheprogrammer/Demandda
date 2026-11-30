@@ -1,3 +1,4 @@
+import { priceMicro } from "../dist/auth/offering-routes.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApp } from "../dist/app.js";
@@ -68,4 +69,13 @@ test("invalid identity configuration fails closed without exposing credentials",
       }),
     /HTTPS/,
   );
+});
+
+test("offering prices preserve integer micro precision", () => {
+  assert.equal(priceMicro("0.000001"), 1n);
+  assert.equal(priceMicro("250.10"), 250100000n);
+  assert.equal(priceMicro("9223372036854.775807"), 9223372036854775807n);
+  for (const invalid of ["9223372036854.775808", "0.0000001", "1e2", "-1", 1]) {
+    assert.equal(priceMicro(invalid), undefined);
+  }
 });

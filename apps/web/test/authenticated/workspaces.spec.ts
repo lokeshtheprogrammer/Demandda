@@ -83,6 +83,31 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     }
   }
 
+  await page.getByRole("link", { name: "View offerings" }).click();
+  await expect(page.getByText("No offerings recorded.")).toBeVisible();
+  await page.getByLabel("SKU").fill("plant-001");
+  await page.getByLabel("Offering name").fill("Commercial planter");
+  await page.getByLabel("Category").fill("Plants");
+  await page.getByLabel("Unit code").fill("plant");
+  await page.getByLabel("Currency code").fill("INR");
+  await page.getByLabel("Minimum unit price").fill("249.000001");
+  await page.getByLabel("Maximum unit price").fill("250.10");
+  await page.getByLabel("Minimum order (optional)").fill("10.5");
+  await page.getByRole("button", { name: "Add offering" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Commercial planter" }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByText("INR 249.000001 to 250.1 per plant"),
+  ).toBeVisible();
+  await page.getByText("Minimum order 10.5 plant").waitFor();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-offerings.png"),
+    fullPage: true,
+  });
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page.getByRole("link", { name: "Manage team" }).click();
   await expect(
     page.getByRole("heading", { name: "Team", exact: true }),

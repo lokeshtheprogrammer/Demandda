@@ -1,0 +1,14 @@
+import type { NextRequest } from "next/server";
+import { forwardWorkspaceMutation } from "../../../workspace-proxy";
+
+export async function POST(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> },
+) {
+  const { id } = await context.params;
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return new Response(null, { status: 404 });
+  return forwardWorkspaceMutation(
+    request,
+    "/api/v1/workspaces/" + id + "/twin/offerings",
+  );
+}

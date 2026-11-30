@@ -2,7 +2,7 @@
 
 Demandda is an AI Demand-to-Revenue Intelligence Platform. Find demand. Drive growth.
 
-The development build serves a branded landing page, an API-backed sign-in availability screen and versioned diagnostics. Configure OIDC to sign in, create a workspace, and switch between workspaces you belong to. Owners and administrators can maintain the business profile and manage existing workspace members. Invitations, full onboarding and the core demand workflow are under development. The [implementation status](docs/IMPLEMENTATION_STATUS.md) records the scope of this build.
+The development build serves a branded landing page, an API-backed sign-in availability screen and versioned diagnostics. Configure OIDC to sign in, create a workspace, and switch between workspaces you belong to. Owners and administrators can maintain the business profile, add catalog offerings and manage existing workspace members. Invitations, full onboarding and the core demand workflow are under development. The [implementation status](docs/IMPLEMENTATION_STATUS.md) records the scope of this build.
 
 ## Run locally
 

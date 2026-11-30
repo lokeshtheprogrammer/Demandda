@@ -43,3 +43,7 @@ PR #1 was integrated at `fe5c542f9ce378a551d9355ac9e58e7acab7bdf7`. Both the sta
 The next test revision adds business profile persistence, stale-write rejection, team role changes and revocation, role escalation denial, and immediate loss of access after revocation to the signed OIDC/PostgreSQL suite. The authenticated browser journey covers manual profile entry, persistence after reload, and the team directory. Invitations, full onboarding, offerings and evidence ingestion remain open.
 
 Local validation passed formatting, lint, type checks, Prisma validation, the web/API build, seven fresh PostgreSQL migrations, signed issuer and workspace integration, and the authenticated Chromium journey. The first team mutation run found an ownership trigger executing after the scoped role had exited. The team function now validates the deferred membership constraint while the scoped role and tenant context are active. The repeat integration run passed with last-owner enforcement enabled.
+
+Both hosted checks passed for the team and profile commit `ff51aceb4fdff2b4cb8a7d132b7a78a85df1337f`. [Team and profile CI](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46490982174)
+
+The offering revision adds the eighth migration and covers exact price conversion through the PostgreSQL API, unknown prices, duplicate tenant-local SKUs, forbidden cross-tenant reads and invalid ranges. The authenticated browser test adds catalog creation and reload persistence, and checks accessibility on the offering screen.

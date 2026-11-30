@@ -47,6 +47,18 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await page.emulateMedia({ colorScheme: "light" });
   await expect(appearance).not.toHaveClass(/dark/);
   await theme.selectOption("light");
+  await page.getByLabel("Industry").fill("Commercial nursery");
+  await page
+    .getByLabel("Business description")
+    .fill("Supplies ornamental plants to hotels.");
+  await page.getByLabel("Markets, one per line").fill("Tamil Nadu");
+  await page.getByRole("button", { name: "Save business profile" }).click();
+  await expect(page.getByRole("status")).toHaveText("Business profile saved.");
+  await page.reload();
+  await expect(page.getByLabel("Industry")).toHaveValue("Commercial nursery");
+  await expect(page.getByLabel("Markets, one per line")).toHaveValue(
+    "Tamil Nadu",
+  );
   const workspaceUrl = page.url();
   for (const width of [360, 390, 768, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
@@ -71,6 +83,14 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     }
   }
 
+  await page.getByRole("link", { name: "Manage team" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Team", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "You", exact: true }),
+  ).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
   await page.goto(workspaceUrl);

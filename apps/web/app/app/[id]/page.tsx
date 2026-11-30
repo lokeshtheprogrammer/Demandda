@@ -1,3 +1,7 @@
+import {
+  BusinessProfileSection,
+  type BusinessProfile,
+} from "./business-profile";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { accountApi, type Workspace } from "../account-api";
@@ -26,6 +30,18 @@ export default async function WorkspaceHome({
     );
   }
   const { data: workspace } = (await response.json()) as { data: Workspace };
+  const [profileResponse, sessionResponse] = await Promise.all([
+    accountApi(
+      "/api/v1/workspaces/" + encodeURIComponent(id) + "/twin/profile",
+    ),
+    accountApi("/api/v1/auth/session"),
+  ]);
+  const profile = profileResponse?.ok
+    ? ((await profileResponse.json()) as { data: BusinessProfile | null }).data
+    : null;
+  const csrf = sessionResponse?.ok
+    ? ((await sessionResponse.json()) as { csrfToken: string }).csrfToken
+    : "";
   return (
     <main id="main" className="workspace-main">
       <nav aria-label="Breadcrumb">
@@ -33,6 +49,20 @@ export default async function WorkspaceHome({
       </nav>
       <h1>{workspace.name}</h1>
       <p>Your role is {workspace.role.toLocaleLowerCase("en")}.</p>
+      {["OWNER", "ADMIN"].includes(workspace.role) && (
+        <Link href={`/app/${id}/team`}>Manage team</Link>
+      )}
+      {profileResponse?.ok && csrf ? (
+        <BusinessProfileSection
+          key={id}
+          id={id}
+          profile={profile}
+          csrf={csrf}
+          editable={["OWNER", "ADMIN"].includes(workspace.role)}
+        />
+      ) : (
+        <p role="alert">Business profile unavailable. Refresh to try again.</p>
+      )}
     </main>
   );
 }

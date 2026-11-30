@@ -296,6 +296,177 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     pooled.release();
   }
 
+  const profileUrl = workspaces + "/" + workspaceId + "/twin/profile";
+  const profile = (cookie, payload) =>
+    app.inject({
+      url: profileUrl,
+      method: payload ? "PUT" : "GET",
+      headers: {
+        cookie,
+        origin,
+        "x-csrf-token":
+          cookie === secondCookie
+            ? secondSession.csrfToken
+            : signedIn.csrfToken,
+      },
+      payload,
+    });
+  const detailsForProfile = {
+    industry: "Commercial nursery",
+    websiteUrl: "",
+    description: "Supplies ornamental plants to hotels.",
+    regions: ["Tamil Nadu"],
+    restrictions: ["Trade buyers only"],
+    version: "0",
+  };
+  assert.deepEqual((await profile(rotatedCookie)).json(), { data: null });
+  assert.equal((await profile(secondCookie)).statusCode, 404);
+  assert.equal(
+    (await profile(secondCookie, detailsForProfile)).statusCode,
+    404,
+  );
+  assert.equal(
+    (
+      await profile(rotatedCookie, {
+        ...detailsForProfile,
+        websiteUrl: "file:///tmp/data",
+      })
+    ).statusCode,
+    422,
+  );
+  const savedProfile = await profile(rotatedCookie, detailsForProfile);
+  assert.equal(savedProfile.statusCode, 200, savedProfile.payload);
+  assert.equal(savedProfile.json().data.version, "1");
+  assert.equal(
+    (await profile(rotatedCookie, detailsForProfile)).statusCode,
+    409,
+  );
+  const revisedProfile = await profile(rotatedCookie, {
+    ...detailsForProfile,
+    version: "1",
+    regions: ["Kerala"],
+  });
+  assert.equal(revisedProfile.statusCode, 200, revisedProfile.payload);
+  assert.deepEqual((await profile(rotatedCookie)).json().data.regions, [
+    "Kerala",
+  ]);
+  await admin.query(
+    "INSERT INTO tenant_member (tenant_id, user_id, role, status) VALUES ($1, $2, 'ANALYST', 'ACTIVE')",
+    [workspaceId, secondSession.userId],
+  );
+  assert.deepEqual((await profile(secondCookie)).json().data.regions, [
+    "Kerala",
+  ]);
+  assert.equal(
+    (await profile(secondCookie, { ...detailsForProfile, version: "2" }))
+      .statusCode,
+    403,
+  );
+  const auditedProfiles = await admin.query(
+    "SELECT count(*)::integer AS count FROM audit_event WHERE tenant_id = $1 AND action = 'business_profile.saved'",
+    [workspaceId],
+  );
+  assert.equal(auditedProfiles.rows[0].count, 2);
+  await assert.rejects(runtime.query("SELECT * FROM business_profile"), {
+    code: "42501",
+  });
+
+  const teamUrl = workspaces + "/" + workspaceId + "/members";
+  const roster = (cookie) => app.inject({ url: teamUrl, headers: { cookie } });
+  const teamChange = (cookie, csrf, member, method, payload) =>
+    app.inject({
+      url: teamUrl + "/" + member.id,
+      method,
+      headers: { cookie, origin, "x-csrf-token": csrf },
+      payload: { version: member.version, ...payload },
+    });
+  assert.equal((await roster(secondCookie)).statusCode, 403);
+  const members = (await roster(rotatedCookie)).json().data;
+  assert.equal(members.length, 2);
+  const ownerMember = members.find((member) => member.isYou);
+  const analyst = members.find((member) => !member.isYou);
+  assert.equal(analyst.role, "ANALYST");
+  assert.equal(
+    (
+      await teamChange(
+        rotatedCookie,
+        signedIn.csrfToken,
+        ownerMember,
+        "DELETE",
+        {},
+      )
+    ).statusCode,
+    403,
+  );
+  assert.equal(
+    (
+      await teamChange(rotatedCookie, signedIn.csrfToken, analyst, "PATCH", {
+        role: "OWNER",
+      })
+    ).statusCode,
+    422,
+  );
+  assert.equal(
+    (
+      await teamChange(
+        secondCookie,
+        secondSession.csrfToken,
+        analyst,
+        "PATCH",
+        { role: "ADMIN" },
+      )
+    ).statusCode,
+    403,
+  );
+  const promoted = await teamChange(
+    rotatedCookie,
+    signedIn.csrfToken,
+    analyst,
+    "PATCH",
+    { role: "ADMIN" },
+  );
+  assert.equal(promoted.statusCode, 200, promoted.payload);
+  assert.equal(
+    (await teamChange(rotatedCookie, signedIn.csrfToken, analyst, "DELETE", {}))
+      .statusCode,
+    409,
+  );
+  const adminMember = (await roster(rotatedCookie))
+    .json()
+    .data.find((member) => !member.isYou);
+  assert.equal(adminMember.role, "ADMIN");
+  assert.equal(
+    (
+      await teamChange(
+        secondCookie,
+        secondSession.csrfToken,
+        ownerMember,
+        "PATCH",
+        { role: "OPERATOR" },
+      )
+    ).statusCode,
+    403,
+  );
+  assert.equal(
+    (
+      await teamChange(
+        rotatedCookie,
+        signedIn.csrfToken,
+        adminMember,
+        "DELETE",
+        {},
+      )
+    ).statusCode,
+    200,
+  );
+  assert.equal((await profile(secondCookie)).statusCode, 404);
+  assert.equal((await read(secondCookie, "/" + workspaceId)).statusCode, 404);
+  const auditedTeamChanges = await admin.query(
+    "SELECT count(*)::integer AS count FROM audit_event WHERE tenant_id = $1 AND action IN ('member.role_changed', 'member.revoked')",
+    [workspaceId],
+  );
+  assert.equal(auditedTeamChanges.rows[0].count, 2);
+
   await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [
     workspaceId,
   ]);

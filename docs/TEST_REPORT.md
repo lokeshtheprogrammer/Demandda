@@ -35,3 +35,11 @@ The follow-up authenticated browser suite checks mobile navigation height and li
 A startup configuration review found that malformed URL input could appear in a native URL parsing exception. Configuration now fails with sanitized messages. The API suite includes two tests, one covering startup health and one covering fail-closed configuration with no credential disclosure.
 
 S0 and S1 remain open for the full stage acceptance criteria. MinIO startup, production OIDC and team administration remain unverified or unimplemented as recorded in the stage status.
+
+## Main integration and workspace continuation
+
+PR #1 was integrated at `fe5c542f9ce378a551d9355ac9e58e7acab7bdf7`. Both the standard checks and the hosted Docker Compose job passed on main. [Integration run](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46489059376)
+
+The next test revision adds business profile persistence, stale-write rejection, team role changes and revocation, role escalation denial, and immediate loss of access after revocation to the signed OIDC/PostgreSQL suite. The authenticated browser journey covers manual profile entry, persistence after reload, and the team directory. Invitations, full onboarding, offerings and evidence ingestion remain open.
+
+Local validation passed formatting, lint, type checks, Prisma validation, the web/API build, seven fresh PostgreSQL migrations, signed issuer and workspace integration, and the authenticated Chromium journey. The first team mutation run found an ownership trigger executing after the scoped role had exited. The team function now validates the deferred membership constraint while the scoped role and tenant context are active. The repeat integration run passed with last-owner enforcement enabled.

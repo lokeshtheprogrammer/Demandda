@@ -16,3 +16,12 @@
 Workspace creation accepts `name`, `slug`, `timezone`, `locale` and `currency`. The server determines tenant ID, owner identity, role and audit actor. Team and workspace administration APIs are pending.
 
 The web app proxies browser sign-in, callback, logout and workspace creation on the same origin. The server reads the session for protected pages. The full OpenAPI contract remains pending.
+
+## Team and business profile
+
+- `GET /api/v1/workspaces/{id}/members` lists active members for owners and administrators.
+- `PATCH /api/v1/workspaces/{id}/members/{memberId}` accepts a role and membership version. `DELETE` accepts the membership version. Removal revokes access to this workspace. Owner records are protected, and administrators cannot manage or grant administrator status.
+- `GET /api/v1/workspaces/{id}/twin/profile` returns the persisted profile or `data: null` for a valid workspace with no profile.
+- `PUT /api/v1/workspaces/{id}/twin/profile` accepts an owner or administrator's industry, optional website, description, region and restriction lists, and expected version as a decimal string. Version `0` creates a profile. Edits use the last returned version.
+
+Mutations require the active session, matching Origin and CSRF token. A stale edit returns 409. Successful writes create tenant-scoped audit events. A website URL is stored without network access.

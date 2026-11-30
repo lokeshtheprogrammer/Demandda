@@ -49,16 +49,16 @@ enum AuditActorType {
 }
 
 model UserAccount {
-  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  oidcIssuer     String         @map("oidc_issuer")
-  oidcSubject    String         @map("oidc_subject")
-  displayName    String?        @map("display_name")
-  emailEncrypted Bytes?         @map("email_encrypted")
-  status         AccountStatus  @default(ACTIVE)
-  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  id             String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  oidcIssuer     String            @map("oidc_issuer")
+  oidcSubject    String            @map("oidc_subject")
+  displayName    String?           @map("display_name")
+  emailEncrypted Bytes?            @map("email_encrypted")
+  status         AccountStatus     @default(ACTIVE)
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
   memberships    TenantMember[]
-  sessions IdentitySession[]
+  sessions       IdentitySession[]
 
   @@unique([oidcIssuer, oidcSubject])
   @@map("user_account")
@@ -78,6 +78,9 @@ model Tenant {
   rowVersion        BigInt         @default(1) @map("row_version")
   members           TenantMember[]
   audit             AuditEvent[]
+
+  twinEntities TwinEntity[]
+  profile      BusinessProfile?
 
   @@map("tenant")
 }
@@ -127,21 +130,21 @@ model AuditEvent {
 }
 
 model OidcLoginAttempt {
-  bindingHash String @id @map("binding_hash")
-  state String
-  nonce String
-  verifier String
-  expiresAt DateTime @map("expires_at") @db.Timestamptz
+  bindingHash String   @id @map("binding_hash")
+  state       String
+  nonce       String
+  verifier    String
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz
 
   @@index([expiresAt])
   @@map("oidc_login_attempt")
 }
 
 model IdentitySession {
-  tokenHash String @id @map("token_hash")
-  userId String @map("user_id") @db.Uuid
-  expiresAt DateTime @map("expires_at") @db.Timestamptz
-  user UserAccount @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  tokenHash String      @id @map("token_hash")
+  userId    String      @map("user_id") @db.Uuid
+  expiresAt DateTime    @map("expires_at") @db.Timestamptz
+  user      UserAccount @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([userId])
   @@index([expiresAt])
@@ -149,11 +152,60 @@ model IdentitySession {
 }
 
 model IdentityRateWindow {
-  key String
+  key         String
   windowStart DateTime @map("window_start") @db.Timestamptz
-  hits Int
+  hits        Int
 
   @@id([key, windowStart])
   @@index([windowStart])
   @@map("identity_rate_window")
+}
+
+enum TwinEntityKind {
+  PROFILE
+  OFFERING
+  CAPABILITY
+  RESOURCE
+  ECONOMICS
+  PERSONA
+
+  @@map("twin_entity_kind")
+}
+
+model TwinEntity {
+  id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String           @map("tenant_id") @db.Uuid
+  kind        TwinEntityKind
+  externalKey String?          @map("external_key")
+  archivedAt  DateTime?        @map("archived_at") @db.Timestamptz
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  profile     BusinessProfile?
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, id, kind])
+  @@unique([tenantId, kind, externalKey])
+  @@map("twin_entity")
+}
+
+model BusinessProfile {
+  id               String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String         @unique @map("tenant_id") @db.Uuid
+  entityId         String         @map("entity_id") @db.Uuid
+  entityKind       TwinEntityKind @default(PROFILE) @map("entity_kind")
+  industry         String         @db.VarChar(100)
+  websiteUrl       String?        @map("website_url") @db.VarChar(2048)
+  description      String?        @db.VarChar(2000)
+  regionsJson      Json           @default("[]") @map("regions_json")
+  restrictionsJson Json           @default("[]") @map("restrictions_json")
+  templateVersion  String?        @map("template_version")
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  rowVersion       BigInt         @default(1) @map("row_version")
+  tenant           Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  entity           TwinEntity     @relation(fields: [tenantId, entityId, entityKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, entityId, entityKind])
+  @@map("business_profile")
 }

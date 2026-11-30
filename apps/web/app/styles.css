@@ -330,3 +330,48 @@ h3 {
   min-height: 44px;
   padding-inline: 8px;
 }
+
+.profile-form {
+  overflow-wrap: anywhere;
+}
+.profile-form textarea {
+  background: var(--surface);
+  border: 1px solid var(--border-input);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  padding: 10px;
+  resize: vertical;
+  width: 100%;
+}
+
+.team-member-form {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+}
+.team-member-form label {
+  display: grid;
+  gap: 4px;
+}
+.team-member-form select,
+.team-remove {
+  background: var(--surface);
+  border: 1px solid var(--border-input);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  min-height: 44px;
+  padding: 0 12px;
+}
+.team-remove {
+  color: var(--danger);
+}
+.team-member-form .button {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  min-height: 44px;
+}

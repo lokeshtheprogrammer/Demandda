@@ -37,8 +37,10 @@ export function readAuthConfig(env: NodeJS.ProcessEnv): AuthConfig | null {
     );
   }
 
-  const issuer = new URL(OIDC_ISSUER);
-  const app = new URL(APP_ORIGIN);
+  const issuer = URL.parse(OIDC_ISSUER);
+  if (!issuer) throw new Error("Invalid OIDC issuer");
+  const app = URL.parse(APP_ORIGIN);
+  if (!app) throw new Error("Invalid application origin");
   const loopback = (url: URL) =>
     ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   const allowInsecureLocalIssuer =
@@ -66,7 +68,9 @@ export function readAuthConfig(env: NodeJS.ProcessEnv): AuthConfig | null {
   if (app.href !== app.origin + "/")
     throw new Error("APP_ORIGIN must be an origin");
   if (
-    !["postgres:", "postgresql:"].includes(new URL(AUTH_DATABASE_URL).protocol)
+    !["postgres:", "postgresql:"].includes(
+      URL.parse(AUTH_DATABASE_URL)?.protocol ?? "",
+    )
   ) {
     throw new Error("AUTH_DATABASE_URL must be a PostgreSQL URL");
   }

@@ -52,3 +52,5 @@ pnpm test:e2e
 ```
 
 See the [test report](docs/TEST_REPORT.md), [security model](docs/SECURITY_MODEL.md) and [connector registry](docs/CONNECTOR_REGISTRY.md).
+
+See the [product overview](docs/PRODUCT_OVERVIEW.md) for the vision and scope.

@@ -5,3 +5,5 @@ The first migration establishes global identity/account and tenant records, tena
 The second migration prevents audit updates, deletes and truncation. The third requires an active owner for active or suspended tenants, defers validation to allow an atomic owner transfer, and serializes changes to active ownership through the tenant row. The SQL security suite exercises the isolation and constraint behavior on PostgreSQL 16.
 
 Tenant creation APIs, verified identity resolution, ownership transfer APIs, pooled authorization and the remaining §6 tables are pending.
+
+The OIDC migration adds login attempts, hashed identity sessions and fixed rate windows. The workspace access migration adds narrowly scoped functions for authorized reads and atomic creation. Its guard role has no login and works with forced membership and audit RLS. Runtime identity credentials have execute access to the workspace functions and no direct workspace table access.

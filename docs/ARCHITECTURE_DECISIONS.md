@@ -15,3 +15,9 @@ Compose services bind to loopback. App liveness verifies that the HTTP process r
 ## ADR 004 · Development object storage
 
 Keep the S3-compatible boundary and place MinIO in an optional local Compose profile. The former public Docker Hub image resolved to HTTP 404 during verification. Use a local, pinned source-built image when developing object-storage features. Production provider selection remains open. [MinIO distribution guidance](https://github.com/minio/minio#source-only-distribution)
+
+## ADR 005 · OIDC and PostgreSQL identity sessions
+
+Use openid-client for discovery, authorization code and signed ID token validation. Persist a short-lived, single-use authorization attempt and a revocable hashed session in PostgreSQL. Keep the identity and workspace-guard database roles separate. The web app proxies browser authentication requests to the API so cookies remain same-origin.
+
+The test issuer is a separate signed fixture process. Production issuer selection and MFA verification require the authorized identity provider.

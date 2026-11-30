@@ -1,0 +1,78 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+
+test("OIDC users can create and switch workspaces and sign out", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/login");
+  await page
+    .getByRole("button", { name: "Continue with your identity provider" })
+    .click();
+  await expect(page).toHaveURL(/\/app$/);
+  await expect(
+    page.getByRole("heading", { name: "Your workspaces" }),
+  ).toBeVisible();
+  const fixture = Date.now().toString(36);
+
+  async function create(name: string, slug: string) {
+    await page.getByLabel("Workspace name").fill(name);
+    await page.getByLabel("Workspace address").fill(slug);
+    await page.getByRole("button", { name: "Create workspace" }).click();
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+  }
+
+  await create("Nursery test workspace", "nursery-" + fixture);
+  await page.getByRole("link", { name: "Workspaces" }).first().click();
+  await create("Advisory test workspace", "advisory-" + fixture);
+  await page.getByRole("link", { name: "Workspaces" }).first().click();
+  await page
+    .getByRole("link", { name: "Nursery test workspace", exact: true })
+    .first()
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Nursery test workspace" }),
+  ).toBeVisible();
+
+  await expect(page.getByRole("link", { name: "Sign in" })).toHaveCount(0);
+  const theme = page.getByRole("combobox", { name: "Theme" });
+  const appearance = page.locator(".account-surface");
+  await theme.selectOption("dark");
+  await expect(appearance).toHaveClass(/dark/);
+  await page.reload();
+  await expect(theme).toHaveValue("dark");
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await theme.selectOption("system");
+  await expect(appearance).toHaveClass(/dark/);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(appearance).not.toHaveClass(/dark/);
+  await theme.selectOption("light");
+  const workspaceUrl = page.url();
+  for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(
+      page.getByRole("heading", { name: "Nursery test workspace" }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+    if (width < 768) {
+      const region = await page
+        .getByRole("complementary", { name: "Account" })
+        .boundingBox();
+      expect(region?.height).toBeLessThan(100);
+    }
+    if (width === 390 || width === 1440) {
+      expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+      await page.screenshot({
+        path: testInfo.outputPath(`workspace-${width}.png`),
+        fullPage: true,
+      });
+    }
+  }
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.goto(workspaceUrl);
+  await expect(page).toHaveURL(/\/login$/);
+});

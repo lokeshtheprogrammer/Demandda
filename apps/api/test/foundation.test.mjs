@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApp } from "../dist/app.js";
+import { readAuthConfig } from "../dist/auth/config.js";
 
 test("foundation API reports liveness and keeps workspace readiness disabled", async (t) => {
   const app = await createApp();
@@ -27,5 +28,44 @@ test("foundation API reports liveness and keeps workspace readiness disabled", a
   assert.deepEqual(auth.json(), { signInAvailable: false });
 
   const workspace = await app.inject({ url: "/api/v1/workspaces" });
-  assert.equal(workspace.statusCode, 404);
+  assert.equal(workspace.statusCode, 401);
+});
+
+test("invalid identity configuration fails closed without exposing credentials", () => {
+  const complete = {
+    NODE_ENV: "production",
+    OIDC_ISSUER: "https://fixture.example.invalid",
+    OIDC_CLIENT_ID: "fixture",
+    OIDC_CLIENT_SECRET: "fixture-only",
+    APP_ORIGIN: "https://app.example.invalid",
+    AUTH_DATABASE_URL: "postgresql://identity:fixture@127.0.0.1/db",
+  };
+  assert.equal(readAuthConfig({}), null);
+  assert.throws(
+    () => readAuthConfig({ OIDC_CLIENT_ID: "fixture" }),
+    /OIDC requires/,
+  );
+  assert.throws(
+    () =>
+      readAuthConfig({
+        ...complete,
+        AUTH_DATABASE_URL: "invalid postgres secret-marker",
+      }),
+    (error) =>
+      error.message === "AUTH_DATABASE_URL must be a PostgreSQL URL" &&
+      !("input" in error),
+  );
+  assert.throws(
+    () => readAuthConfig({ ...complete, APP_ORIGIN: "http://localhost:3000" }),
+    /HTTPS/,
+  );
+  assert.throws(
+    () =>
+      readAuthConfig({
+        ...complete,
+        OIDC_ISSUER: "http://localhost:8080",
+        OIDC_ALLOW_LOCAL_HTTP: "true",
+      }),
+    /HTTPS/,
+  );
 });

@@ -1,0 +1,195 @@
+import type { FastifyAdapter } from "@nestjs/platform-fastify";
+import * as oidc from "openid-client";
+import {
+  csrfToken,
+  readCookie,
+  sessionCookie,
+  validCsrf,
+} from "./session-cookie.js";
+import { registerWorkspaces } from "./workspace-routes.js";
+import type { AuthConfig } from "./config.js";
+import {
+  attemptSeconds,
+  IdentityStore,
+  sessionSeconds,
+  token,
+} from "./store.js";
+
+const bindingCookie = "__Host-growth_oidc";
+const prefix = "/api/v1/auth";
+
+const cookie = (name: string, value: string, seconds: number) =>
+  `${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
+
+export function registerAuth(
+  adapter: FastifyAdapter,
+  config: AuthConfig | null,
+) {
+  const server = adapter.getInstance();
+  const store = config ? new IdentityStore(config.databaseUrl) : null;
+  registerWorkspaces(adapter, store, config?.appOrigin);
+  let provider: Promise<oidc.Configuration> | undefined;
+  const discover = () =>
+    (provider ??= oidc
+      .discovery(
+        config!.issuer,
+        config!.clientId,
+        config!.clientSecret,
+        undefined,
+        {
+          timeout: 5,
+          execute: [
+            ...(config!.allowInsecureLocalIssuer
+              ? [oidc.allowInsecureRequests]
+              : []),
+            oidc.enableNonRepudiationChecks,
+          ],
+        },
+      )
+      .catch((error: unknown) => {
+        provider = undefined;
+        throw error;
+      }));
+
+  if (store) {
+    const cleanup = setInterval(() => {
+      void store
+        .prune()
+        .catch(() => server.log.warn("Identity cleanup failed"));
+    }, 60_000).unref();
+    server.addHook("onClose", async () => {
+      clearInterval(cleanup);
+      await store.pool.end();
+    });
+  }
+
+  server.get(prefix + "/status", async () => ({
+    signInAvailable: Boolean(config),
+  }));
+
+  server.get(prefix + "/login", async (request, reply) => {
+    if (!config || !store)
+      return reply.code(503).send({ code: "SIGN_IN_UNAVAILABLE" });
+    try {
+      if (!(await store.withinRateLimit("login:" + request.ip))) {
+        return reply
+          .header("Retry-After", "60")
+          .code(429)
+          .send({ code: "SIGN_IN_RATE_LIMITED" });
+      }
+      const client = await discover();
+      const binding = token();
+      const attempt = {
+        state: oidc.randomState(),
+        nonce: oidc.randomNonce(),
+        verifier: oidc.randomPKCECodeVerifier(),
+      };
+      const location = oidc.buildAuthorizationUrl(client, {
+        response_type: "code",
+        scope: "openid",
+        redirect_uri: config.appOrigin + prefix + "/callback",
+        code_challenge: await oidc.calculatePKCECodeChallenge(attempt.verifier),
+        code_challenge_method: "S256",
+        state: attempt.state,
+        nonce: attempt.nonce,
+      });
+      await store.begin(binding, attempt);
+      return reply
+        .header("Set-Cookie", cookie(bindingCookie, binding, attemptSeconds))
+        .redirect(location.href);
+    } catch {
+      return reply.redirect(config.appOrigin + "/login?error=sign-in");
+    }
+  });
+
+  server.get(prefix + "/callback", async (request, reply) => {
+    if (!config || !store)
+      return reply.code(503).send({ code: "SIGN_IN_UNAVAILABLE" });
+    reply.header("Referrer-Policy", "no-referrer");
+    reply.header("Set-Cookie", cookie(bindingCookie, "", 0));
+    const fail = () =>
+      reply.redirect(config.appOrigin + "/login?error=sign-in");
+
+    const binding = readCookie(request.headers.cookie, bindingCookie);
+    const queryStart = request.url.indexOf("?");
+    if (!binding || queryStart < 0 || request.url.length > 4096) return fail();
+    const callback = new URL(config.appOrigin + prefix + "/callback");
+    callback.search = request.url.slice(queryStart);
+    const states = callback.searchParams.getAll("state");
+    if (states.length !== 1 || !states[0] || states[0].length > 256)
+      return fail();
+
+    try {
+      if (!(await store.withinRateLimit("callback:" + request.ip))) {
+        return reply
+          .header("Retry-After", "60")
+          .code(429)
+          .send({ code: "SIGN_IN_RATE_LIMITED" });
+      }
+      const attempt = await store.consume(binding, states[0]);
+      if (!attempt) return fail();
+      const response = await oidc.authorizationCodeGrant(
+        await discover(),
+        callback,
+        {
+          pkceCodeVerifier: attempt.verifier,
+          expectedState: attempt.state,
+          expectedNonce: attempt.nonce,
+          idTokenExpected: true,
+        },
+      );
+      const claims = response.claims();
+      if (
+        !claims ||
+        typeof claims.sub !== "string" ||
+        !claims.sub ||
+        claims.sub.length > 255
+      )
+        return fail();
+      const session = await store.issue(
+        claims.iss,
+        claims.sub,
+        readCookie(request.headers.cookie, sessionCookie),
+      );
+      if (!session) return fail();
+      return reply
+        .header("Set-Cookie", cookie(sessionCookie, session, sessionSeconds))
+        .redirect(config.appOrigin + "/app");
+    } catch {
+      return fail();
+    }
+  });
+
+  server.get(prefix + "/session", async (request, reply) => {
+    const session = readCookie(request.headers.cookie, sessionCookie);
+    try {
+      const user = store && session ? await store.user(session) : undefined;
+      if (!user || !session)
+        return reply.code(401).send({ code: "UNAUTHENTICATED" });
+      return { userId: user.id, csrfToken: csrfToken(session) };
+    } catch {
+      return reply.code(503).send({ code: "AUTH_SERVICE_UNAVAILABLE" });
+    }
+  });
+
+  server.post(prefix + "/logout", async (request, reply) => {
+    const session = readCookie(request.headers.cookie, sessionCookie);
+    if (!config || !store || !session)
+      return reply.code(401).send({ code: "UNAUTHENTICATED" });
+    if (
+      request.headers.origin !== config.appOrigin ||
+      !validCsrf(session, request.headers["x-csrf-token"])
+    ) {
+      return reply.code(403).send({ code: "CSRF_REJECTED" });
+    }
+    try {
+      await store.revoke(session);
+      return reply
+        .header("Set-Cookie", cookie(sessionCookie, "", 0))
+        .code(204)
+        .send();
+    } catch {
+      return reply.code(503).send({ code: "AUTH_SERVICE_UNAVAILABLE" });
+    }
+  });
+}

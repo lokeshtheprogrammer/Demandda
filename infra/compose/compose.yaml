@@ -9,10 +9,77 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, demandda_admin, -d, demandda, -h, "127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
   redis:
     image: redis:8.2.5-alpine
+    command: [redis-server, --appendonly, "yes", --appendfsync, always]
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 20
     ports:
       - "127.0.0.1:6379:6379"
+  api:
+    profiles: [application]
+    build:
+      context: ../..
+      dockerfile: infra/compose/Dockerfile
+      target: api
+    environment:
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      AUTH_DATABASE_URL: ${AUTH_DATABASE_URL:-}
+      APP_ORIGIN: ${APP_ORIGIN:-}
+    ports:
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:4000/api/v1/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  web:
+    profiles: [application]
+    build:
+      context: ../..
+      dockerfile: infra/compose/Dockerfile
+      target: web
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      API_BASE_URL: http://api:4000
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3000/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 20
   minio:
     profiles: [object-storage]
     image: ${MINIO_IMAGE:-demandda-minio:local}
@@ -34,4 +101,5 @@ services:
       - objects:/data
 volumes:
   postgres:
+  redis:
   objects:

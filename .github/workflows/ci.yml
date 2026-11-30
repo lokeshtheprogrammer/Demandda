@@ -1,5 +1,8 @@
 name: Foundation checks
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
@@ -36,9 +39,31 @@ jobs:
       - run: pnpm db:generate
       - run: pnpm db:migrate:deploy
       - run: pnpm test:security
+      - name: Verify OIDC and restricted sessions
+        env:
+          DEMANDDA_TEST_AUTH_DATABASE_URL: postgresql://demandda_test_auth:disposable-auth-ci-only@127.0.0.1:5432/demandda_test
+        run: |
+          pnpm --filter @demandda/db exec prisma db execute --file ../../tests/security/oidc-test-role.sql
+          pnpm --filter @demandda/api build
+          pnpm --filter @demandda/api exec node --test test/oidc.integration.mjs
       - run: pnpm --filter @demandda/db exec prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
       - run: pnpm --filter @demandda/web exec playwright install --with-deps chromium
       - run: pnpm test:e2e
+      - name: Verify the authenticated browser journey
+        env:
+          DEMANDDA_TEST_AUTH_DATABASE_URL: postgresql://demandda_test_auth:disposable-auth-ci-only@127.0.0.1:5432/demandda_test
+        run: pnpm --filter @demandda/web exec playwright test --config playwright.authenticated.config.ts
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-screenshots
+          path: apps/web/test-results/**/workspace-*.png
+          if-no-files-found: error
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: bash infra/compose/smoke.sh

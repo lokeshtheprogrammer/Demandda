@@ -44,3 +44,12 @@ test("landing layout fits the PRD viewport widths", async ({
     }
   }
 });
+
+test("unauthenticated visitors are redirected away from workspace pages", async ({
+  page,
+}) => {
+  await page.goto("/app");
+  await expect(page).toHaveURL(/\/login$/);
+  await page.goto("/app/12345678-1234-1234-1234-123456789012");
+  await expect(page).toHaveURL(/\/login$/);
+});

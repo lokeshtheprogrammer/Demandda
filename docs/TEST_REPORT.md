@@ -21,3 +21,17 @@ Executed on Windows using Node.js 24.22.3, pnpm 11.25.0 and a disposable native 
 [Desktop screenshot](evidence/landing-1440.png) · [Mobile screenshot](evidence/landing-390.png)
 
 Docker Compose startup, hosted CI, actual OIDC, authenticated workspace E2E, pooled connections, connector operations, performance and backup/restore have no verification evidence yet. P0 release gates remain open.
+
+## S0 and S1 continuation
+
+The earlier main branch baseline at `19d7d84b69967c4d9f8b94f55d13b1aee198a9eb` passed hosted Foundation checks. The local Windows host still has no Docker Engine or Compose command. [Baseline CI run](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46479180480)
+
+The continuation passed a frozen installation, dependency audit, lint, type checking, Prisma validation and generation, web and API builds, one foundation API test, and three Chromium public-route tests. A disposable PostgreSQL 16.16 cluster applied all five migrations with no Prisma drift. The signed-issuer integration test passed signature, issuer, audience, nonce and token-expiration checks, state replay, session rotation and revocation, CSRF, unauthorized cross-tenant workspace access, restricted database grants, pooled context reset and suspension handling. The SQL tenant-boundary suite also passed.
+
+Hosted checks and Compose both passed at `1d7cb50fef960640f362896cac12de225a1c96da`. The Compose job built and started the web/API containers, migrated the database, verified Redis connectivity and web-to-API health, stopped and restarted the services, and confirmed PostgreSQL and Redis fixture persistence. One authenticated Chromium test verified signed test-provider login, workspace creation and switching, sign-out, and responsive layout. [Continuation CI run](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46485873587)
+
+The follow-up authenticated browser suite checks mobile navigation height and light, dark and system theme behavior. Its desktop and mobile screenshots are uploaded as the workspace-screenshots workflow artifact.
+
+A startup configuration review found that malformed URL input could appear in a native URL parsing exception. Configuration now fails with sanitized messages. The API suite includes two tests, one covering startup health and one covering fail-closed configuration with no credential disclosure.
+
+S0 and S1 remain open for the full stage acceptance criteria. MinIO startup, production OIDC and team administration remain unverified or unimplemented as recorded in the stage status.

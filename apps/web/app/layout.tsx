@@ -1,7 +1,5 @@
 import "@fontsource-variable/inter";
 import type { Metadata } from "next";
-import Link from "next/link";
-import { Radar } from "lucide-react";
 import type { ReactNode } from "react";
 import { copy } from "./en";
 import "./styles.css";
@@ -19,17 +17,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <a href="#main" className="skip">
           {copy.skip}
         </a>
-        <header>
-          <div className="frame header-inner">
-            <Link className="brand" href="/">
-              <Radar aria-hidden="true" />
-              {copy.brand}
-            </Link>
-            <nav aria-label="Main">
-              <Link href="/login">{copy.login}</Link>
-            </nav>
-          </div>
-        </header>
         {children}
       </body>
     </html>

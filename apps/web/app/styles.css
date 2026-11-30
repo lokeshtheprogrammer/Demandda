@@ -297,6 +297,7 @@ h3 {
 @media (max-width: 767px) {
   .workspace-shell {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
   }
   .workspace-nav {
     align-items: center;
@@ -309,4 +310,23 @@ h3 {
   .workspace-main {
     padding: 20px 16px;
   }
+}
+
+.account-surface {
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+.appearance {
+  font-size: 13px;
+}
+.appearance select {
+  background: var(--surface);
+  border: 1px solid var(--border-input);
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+  margin-inline-start: 4px;
+  min-height: 44px;
+  padding-inline: 8px;
 }

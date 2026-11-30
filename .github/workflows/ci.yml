@@ -56,6 +56,11 @@ jobs:
         env:
           DEMANDDA_TEST_AUTH_DATABASE_URL: postgresql://demandda_test_auth:disposable-auth-ci-only@127.0.0.1:5432/demandda_test
         run: pnpm --filter @demandda/web exec playwright test --config playwright.authenticated.config.ts
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-screenshots
+          path: apps/web/test-results/**/workspace-*.png
+          if-no-files-found: error
 
   compose:
     runs-on: ubuntu-latest

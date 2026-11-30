@@ -33,6 +33,20 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     page.getByRole("heading", { name: "Nursery test workspace" }),
   ).toBeVisible();
 
+  await expect(page.getByRole("link", { name: "Sign in" })).toHaveCount(0);
+  const theme = page.getByRole("combobox", { name: "Theme" });
+  const appearance = page.locator(".account-surface");
+  await theme.selectOption("dark");
+  await expect(appearance).toHaveClass(/dark/);
+  await page.reload();
+  await expect(theme).toHaveValue("dark");
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await theme.selectOption("system");
+  await expect(appearance).toHaveClass(/dark/);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(appearance).not.toHaveClass(/dark/);
+  await theme.selectOption("light");
   const workspaceUrl = page.url();
   for (const width of [360, 390, 768, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
@@ -42,6 +56,12 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(width);
+    if (width < 768) {
+      const region = await page
+        .getByRole("complementary", { name: "Account" })
+        .boundingBox();
+      expect(region?.height).toBeLessThan(100);
+    }
     if (width === 390 || width === 1440) {
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
       await page.screenshot({

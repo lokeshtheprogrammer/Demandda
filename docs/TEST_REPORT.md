@@ -28,4 +28,8 @@ The earlier main branch baseline at `19d7d84b69967c4d9f8b94f55d13b1aee198a9eb` p
 
 The continuation passed a frozen installation, dependency audit, lint, type checking, Prisma validation and generation, web and API builds, one foundation API test, and three Chromium public-route tests. A disposable PostgreSQL 16.16 cluster applied all five migrations with no Prisma drift. The signed-issuer integration test passed signature, issuer, audience, nonce and token-expiration checks, state replay, session rotation and revocation, CSRF, unauthorized cross-tenant workspace access, restricted database grants, pooled context reset and suspension handling. The SQL tenant-boundary suite also passed.
 
-The continuation PR tracks hosted Compose and authenticated browser verification. S0 and S1 remain open for the full stage acceptance criteria.
+Hosted checks and Compose both passed at `1d7cb50fef960640f362896cac12de225a1c96da`. The Compose job built and started the web/API containers, migrated the database, verified Redis connectivity and web-to-API health, stopped and restarted the services, and confirmed PostgreSQL and Redis fixture persistence. One authenticated Chromium test verified signed test-provider login, workspace creation and switching, sign-out, and responsive layout. [Continuation CI run](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46485873587)
+
+The follow-up authenticated browser suite checks mobile navigation height and light, dark and system theme behavior. Its desktop and mobile screenshots are uploaded as the workspace-screenshots workflow artifact.
+
+S0 and S1 remain open for the full stage acceptance criteria. MinIO startup, production OIDC and team administration remain unverified or unimplemented as recorded in the stage status.

@@ -1,3 +1,4 @@
+import { SiteHeader } from "../site-header";
 import { copy } from "../en";
 
 async function getSignInStatus() {
@@ -29,22 +30,27 @@ export default async function Login({
 }) {
   const [enabled, query] = await Promise.all([getSignInStatus(), searchParams]);
   return (
-    <main id="main" className="frame">
-      <section className="login">
-        <h1>{copy.login}</h1>
-        {query.error === "sign-in" && (
-          <p role="alert">Sign-in could not be completed. Try again.</p>
-        )}
-        {enabled ? (
-          <form method="get" action="/api/v1/auth/login">
-            <button className="button" type="submit">
-              Continue with your identity provider
-            </button>
-          </form>
-        ) : (
-          <p>{enabled === false ? copy.unavailable : copy.statusUnavailable}</p>
-        )}
-      </section>
-    </main>
+    <>
+      <SiteHeader />
+      <main id="main" className="frame">
+        <section className="login">
+          <h1>{copy.login}</h1>
+          {query.error === "sign-in" && (
+            <p role="alert">Sign-in could not be completed. Try again.</p>
+          )}
+          {enabled ? (
+            <form method="get" action="/api/v1/auth/login">
+              <button className="button" type="submit">
+                Continue with your identity provider
+              </button>
+            </form>
+          ) : (
+            <p>
+              {enabled === false ? copy.unavailable : copy.statusUnavailable}
+            </p>
+          )}
+        </section>
+      </main>
+    </>
   );
 }

@@ -1,26 +1,8 @@
+import { majorUnits, type Offering } from "./catalog";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { accountApi, type Workspace } from "../../account-api";
 import { OfferingForm } from "./offering-form";
-
-type Offering = {
-  id: string;
-  sku: string;
-  name: string;
-  description: string | null;
-  category: string;
-  unitCode: string;
-  currency: string;
-  priceMinMicro: string | null;
-  priceMaxMicro: string | null;
-  minOrder: string | null;
-};
-
-function majorUnits(amount: string) {
-  const digits = amount.padStart(7, "0");
-  const fraction = digits.slice(-6).replace(/0+$/, "");
-  return digits.slice(0, -6) + (fraction ? "." + fraction : "");
-}
 
 function pricing(offering: Offering) {
   const {
@@ -60,6 +42,11 @@ export default async function OfferingsPage({
   const items = ready
     ? ((await catalog.json()) as { data: Offering[] }).data
     : [];
+  const editable = workspace && ["OWNER", "ADMIN"].includes(workspace.role);
+  const csrf =
+    ready && editable
+      ? ((await session.json()) as { csrfToken: string }).csrfToken
+      : undefined;
   return (
     <main id="main" className="workspace-main">
       <nav aria-label="Breadcrumb">
@@ -87,15 +74,21 @@ export default async function OfferingsPage({
                     {offering.unitCode}
                   </p>
                 )}
+                {csrf && (
+                  <details>
+                    <summary>Edit or archive {offering.name}</summary>
+                    <OfferingForm
+                      key={offering.version}
+                      workspaceId={id}
+                      csrf={csrf}
+                      item={offering}
+                    />
+                  </details>
+                )}
               </li>
             ))}
           </ul>
-          {["OWNER", "ADMIN"].includes(workspace.role) && (
-            <OfferingForm
-              workspaceId={id}
-              csrf={((await session.json()) as { csrfToken: string }).csrfToken}
-            />
-          )}
+          {csrf && <OfferingForm workspaceId={id} csrf={csrf} />}
         </>
       ) : (
         <p role="alert">

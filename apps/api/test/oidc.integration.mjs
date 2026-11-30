@@ -537,6 +537,80 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     code: "42501",
   });
 
+  const changeOffering = (cookie, csrfToken, method, payload) =>
+    app.inject({
+      url: offeringsUrl + "/" + persistedOffering.id,
+      method,
+      headers: { cookie, origin, "x-csrf-token": csrfToken },
+      payload,
+    });
+  assert.equal(
+    (
+      await changeOffering(secondCookie, secondSession.csrfToken, "DELETE", {
+        version: "1",
+      })
+    ).statusCode,
+    404,
+  );
+  const updatedOffering = await changeOffering(
+    rotatedCookie,
+    signedIn.csrfToken,
+    "PATCH",
+    {
+      ...newOffering,
+      name: "Revised planter",
+      version: "1",
+    },
+  );
+  assert.equal(updatedOffering.statusCode, 200, updatedOffering.payload);
+  assert.equal(updatedOffering.json().data.version, "2");
+  assert.equal(
+    (
+      await changeOffering(rotatedCookie, signedIn.csrfToken, "DELETE", {
+        version: "1",
+      })
+    ).statusCode,
+    409,
+  );
+  assert.equal(
+    (
+      await changeOffering(rotatedCookie, signedIn.csrfToken, "PATCH", {
+        ...newOffering,
+        sku: "NEW-SKU",
+        version: "2",
+      })
+    ).statusCode,
+    422,
+  );
+  assert.equal(
+    (
+      await changeOffering(rotatedCookie, signedIn.csrfToken, "DELETE", {
+        version: "2",
+      })
+    ).statusCode,
+    200,
+  );
+  assert.equal(
+    (
+      await changeOffering(rotatedCookie, signedIn.csrfToken, "DELETE", {
+        version: "3",
+      })
+    ).statusCode,
+    404,
+  );
+  assert.equal(
+    (await offering(rotatedCookie))
+      .json()
+      .data.some((item) => item.id === persistedOffering.id),
+    false,
+  );
+  const archived = await admin.query(
+    "SELECT off.is_active, entity.archived_at FROM business_offering off JOIN twin_entity entity ON entity.id = off.entity_id AND entity.tenant_id = off.tenant_id WHERE off.id = $1",
+    [persistedOffering.id],
+  );
+  assert.equal(archived.rows[0].is_active, false);
+  assert.ok(archived.rows[0].archived_at);
+
   await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [
     workspaceId,
   ]);

@@ -47,3 +47,5 @@ Local validation passed formatting, lint, type checks, Prisma validation, the we
 Both hosted checks passed for the team and profile commit `ff51aceb4fdff2b4cb8a7d132b7a78a85df1337f`. [Team and profile CI](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46490982174)
 
 The offering revision adds the eighth migration and covers exact price conversion through the PostgreSQL API, unknown prices, duplicate tenant-local SKUs, forbidden cross-tenant reads and invalid ranges. The authenticated browser test adds catalog creation and reload persistence, and checks accessibility on the offering screen.
+
+The offering lifecycle migration passed on a disposable PostgreSQL 16 database. The integration and Chromium tests verified edits, stale-version rejection, SKU identity protection, cross-tenant denial and archiving. Archive preserved the stored offering and marked its Twin entity archived. Prisma reported no drift.

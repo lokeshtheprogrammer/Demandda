@@ -107,6 +107,28 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     path: testInfo.outputPath("workspace-offerings.png"),
     fullPage: true,
   });
+  await page
+    .getByText("Edit or archive Commercial planter", { exact: true })
+    .click();
+  const edit = page
+    .locator("details")
+    .filter({ hasText: "Edit or archive Commercial planter" });
+  await edit.getByLabel("Offering name").fill("Revised planter");
+  await edit.getByRole("button", { name: "Save offering" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Revised planter" }),
+  ).toBeVisible();
+  const updated = page
+    .locator("details")
+    .filter({ hasText: "Edit or archive Revised planter" });
+  if ((await updated.getAttribute("open")) === null)
+    await updated.locator("summary").click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await updated.getByRole("button", { name: "Archive offering" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Revised planter" }),
+  ).toHaveCount(0);
+
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page.getByRole("link", { name: "Manage team" }).click();
   await expect(

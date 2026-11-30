@@ -76,6 +76,9 @@ const errors = {
   WORKSPACE_NOT_FOUND: 404,
   WORKSPACE_SUSPENDED: 409,
   OFFERING_WRITE_FORBIDDEN: 403,
+  OFFERING_NOT_FOUND: 404,
+  OFFERING_VERSION_CONFLICT: 409,
+  OFFERING_SKU_IMMUTABLE: 422,
 } as const;
 
 export function registerOfferings(
@@ -83,60 +86,116 @@ export function registerOfferings(
   store: IdentityStore | null,
   origin?: string,
 ) {
-  adapter.getInstance().route<{ Params: { id: string } }>({
-    method: ["GET", "POST"],
-    url: "/api/v1/workspaces/:id/twin/offerings",
-    async handler(request, reply) {
-      const session = readSessionCookie(request.headers.cookie);
-      if (!store || !session)
-        return reply.code(401).send({ code: "UNAUTHENTICATED" });
-      if (
-        !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(
-          request.params.id,
-        )
-      ) {
-        return reply.code(404).send({ code: "WORKSPACE_NOT_FOUND" });
-      }
-      const creating = request.method === "POST";
-      if (
-        creating &&
-        (request.headers.origin !== origin ||
-          !validCsrf(session, request.headers["x-csrf-token"]))
-      ) {
-        return reply.code(403).send({ code: "CSRF_REJECTED" });
-      }
-      const input = creating ? parseOffering(request.body) : undefined;
-      if (creating && !input)
-        return reply.code(422).send({ code: "INVALID_OFFERING" });
+  const base = "/api/v1/workspaces/:id/twin/offerings";
+  function register(
+    url: string,
+    method: ("GET" | "POST" | "PATCH" | "DELETE")[],
+  ) {
+    adapter
+      .getInstance()
+      .route<{ Params: { id: string; offeringId?: string } }>({
+        method,
+        url,
+        async handler(request, reply) {
+          const session = readSessionCookie(request.headers.cookie);
+          if (!store || !session)
+            return reply.code(401).send({ code: "UNAUTHENTICATED" });
+          if (
+            !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(
+              request.params.id,
+            )
+          ) {
+            return reply.code(404).send({ code: "WORKSPACE_NOT_FOUND" });
+          }
+          const creating = request.method === "POST";
+          const changing =
+            request.method === "PATCH" || request.method === "DELETE";
+          const editing = request.method === "PATCH";
+          const id = request.params.offeringId;
+          if (
+            changing &&
+            (!id || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id))
+          ) {
+            return reply.code(404).send({ code: "OFFERING_NOT_FOUND" });
+          }
+          if (
+            (creating || changing) &&
+            (request.headers.origin !== origin ||
+              !validCsrf(session, request.headers["x-csrf-token"]))
+          ) {
+            return reply.code(403).send({ code: "CSRF_REJECTED" });
+          }
+          const { version, ...fields } =
+            changing &&
+            request.body &&
+            typeof request.body === "object" &&
+            !Array.isArray(request.body)
+              ? (request.body as Record<string, unknown>)
+              : {};
+          if (
+            changing &&
+            (typeof version !== "string" ||
+              !/^[1-9][0-9]{0,18}$/.test(version) ||
+              BigInt(version) > maxMicro ||
+              (!editing && Object.keys(fields).length > 0))
+          ) {
+            return reply.code(422).send({ code: "INVALID_OFFERING" });
+          }
+          const input = creating
+            ? parseOffering(request.body)
+            : editing
+              ? parseOffering(fields)
+              : undefined;
+          if ((creating || editing) && !input)
+            return reply.code(422).send({ code: "INVALID_OFFERING" });
 
-      try {
-        const { rows } = await store.pool.query<{
-          result: { code: keyof typeof errors } | { data: unknown };
-        }>(
-          "SELECT workspace_offerings($1, $2::uuid, $3::jsonb, $4) AS result",
-          [
-            digest(session),
-            request.params.id,
-            input ? JSON.stringify(input) : null,
-            request.id,
-          ],
-        );
-        const result = rows[0].result;
-        if ("code" in result)
-          return reply.code(errors[result.code]).send(result);
-        return reply.code(creating ? 201 : 200).send(result);
-      } catch (error) {
-        if (
-          error &&
-          typeof error === "object" &&
-          "code" in error &&
-          error.code === "23505"
-        ) {
-          return reply.code(409).send({ code: "OFFERING_SKU_TAKEN" });
-        }
-        request.log.error({ requestId: request.id }, "Offering request failed");
-        return reply.code(503).send({ code: "OFFERING_SERVICE_UNAVAILABLE" });
-      }
-    },
-  });
+          try {
+            const { rows } = await store.pool.query<{
+              result: { code: keyof typeof errors } | { data: unknown };
+            }>(
+              changing
+                ? "SELECT change_workspace_offering($1, $2::uuid, $3::uuid, $4::bigint, $5::jsonb, $6) AS result"
+                : "SELECT workspace_offerings($1, $2::uuid, $3::jsonb, $4) AS result",
+              changing
+                ? [
+                    digest(session),
+                    request.params.id,
+                    id,
+                    version,
+                    input ? JSON.stringify(input) : null,
+                    request.id,
+                  ]
+                : [
+                    digest(session),
+                    request.params.id,
+                    input ? JSON.stringify(input) : null,
+                    request.id,
+                  ],
+            );
+            const result = rows[0].result;
+            if ("code" in result)
+              return reply.code(errors[result.code]).send(result);
+            return reply.code(creating ? 201 : 200).send(result);
+          } catch (error) {
+            if (
+              error &&
+              typeof error === "object" &&
+              "code" in error &&
+              error.code === "23505"
+            ) {
+              return reply.code(409).send({ code: "OFFERING_SKU_TAKEN" });
+            }
+            request.log.error(
+              { requestId: request.id },
+              "Offering request failed",
+            );
+            return reply
+              .code(503)
+              .send({ code: "OFFERING_SERVICE_UNAVAILABLE" });
+          }
+        },
+      });
+  }
+  register(base, ["GET", "POST"]);
+  register(base + "/:offeringId", ["PATCH", "DELETE"]);
 }

@@ -1,0 +1,126 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum AccountStatus {
+  ACTIVE
+  DISABLED
+
+  @@map("account_status")
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+  DELETING
+  DELETED
+
+  @@map("tenant_status")
+}
+
+enum MemberRole {
+  OWNER
+  ADMIN
+  REVIEWER
+  OPERATOR
+  ANALYST
+
+  @@map("member_role")
+}
+
+enum MemberStatus {
+  ACTIVE
+  INVITED
+  REVOKED
+
+  @@map("member_status")
+}
+
+enum AuditActorType {
+  MEMBER
+  SYSTEM
+
+  @@map("audit_actor_type")
+}
+
+model UserAccount {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  oidcIssuer     String         @map("oidc_issuer")
+  oidcSubject    String         @map("oidc_subject")
+  displayName    String?        @map("display_name")
+  emailEncrypted Bytes?         @map("email_encrypted")
+  status         AccountStatus  @default(ACTIVE)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  memberships    TenantMember[]
+
+  @@unique([oidcIssuer, oidcSubject])
+  @@map("user_account")
+}
+
+model Tenant {
+  id                String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug              String         @unique @db.VarChar(63)
+  name              String         @db.VarChar(100)
+  status            TenantStatus   @default(ACTIVE)
+  timezone          String
+  locale            String
+  reportingCurrency String         @map("reporting_currency") @db.Char(3)
+  demoMode          Boolean        @default(false) @map("demo_mode")
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  rowVersion        BigInt         @default(1) @map("row_version")
+  members           TenantMember[]
+  audit             AuditEvent[]
+
+  @@map("tenant")
+}
+
+model TenantMember {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String       @map("tenant_id") @db.Uuid
+  userId          String       @map("user_id") @db.Uuid
+  role            MemberRole
+  status          MemberStatus
+  permissionsJson Json         @default("{}") @map("permissions_json")
+  joinedAt        DateTime?    @map("joined_at") @db.Timestamptz
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  rowVersion      BigInt       @default(1) @map("row_version")
+  tenant          Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  user            UserAccount  @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  audit           AuditEvent[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, userId])
+  @@index([userId, status])
+  @@map("tenant_member")
+}
+
+model AuditEvent {
+  id               String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String         @map("tenant_id") @db.Uuid
+  actorType        AuditActorType @map("actor_type")
+  actorId          String?        @map("actor_id") @db.Uuid
+  action           String         @db.VarChar(100)
+  objectType       String         @map("object_type") @db.VarChar(100)
+  objectId         String?        @map("object_id") @db.Uuid
+  requestId        String         @map("request_id") @db.VarChar(128)
+  reason           String?        @db.VarChar(100)
+  redactedMetadata Json           @default("{}") @map("redacted_metadata")
+  occurredAt       DateTime       @default(now()) @map("occurred_at") @db.Timestamptz
+  integrityDigest  String?        @map("integrity_digest")
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  tenant           Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  actor            TenantMember?  @relation(fields: [tenantId, actorId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, actorId])
+  @@index([tenantId, occurredAt])
+  @@map("audit_event")
+}

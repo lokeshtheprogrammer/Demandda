@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - packages/*
+allowBuilds:
+  "@prisma/engines": true
+  esbuild: true
+  prisma: false
+overrides:
+  "@prisma/config>effect": 3.22.1

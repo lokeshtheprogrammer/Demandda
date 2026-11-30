@@ -1,0 +1,23 @@
+# Demandda test report
+
+## Stage S0 and initial S1
+
+Executed on Windows using Node.js 24.22.3, pnpm 11.25.0 and a disposable native PostgreSQL 16.16 cluster.
+
+| Command                                            | Result                                                                                                                                                                                                        |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm install --frozen-lockfile`                   | Passed                                                                                                                                                                                                        |
+| `pnpm format:check`, `pnpm lint`, `pnpm typecheck` | Passed                                                                                                                                                                                                        |
+| `pnpm dev`                                         | Passed. Local web, API liveness and API-backed login responded on their documented ports.                                                                                                                     |
+| `pnpm build`                                       | Passed for the API and web apps                                                                                                                                                                               |
+| `pnpm test`                                        | One API test passed. Verified liveness, readiness problem response, generated request ID, sign-in availability and unregistered workspace route.                                                              |
+| `pnpm test:e2e`                                    | Two Chromium tests passed. Verified keyboard navigation, API-backed login status, axe checks on both implemented pages and layout at 360, 390, 768, 1024, 1440 and 1920 px.                                   |
+| `pnpm db:validate`, `pnpm db:generate`             | Passed                                                                                                                                                                                                        |
+| `pnpm db:migrate:deploy`                           | Upgraded the baseline-and-audit database with the owner migration. Applied all three migrations on a separate fresh database.                                                                                 |
+| `pnpm test:security`                               | Passed on PostgreSQL. Verified absent and switched tenant context, rollback reset, cross-tenant FK, scoped audit insertion, append-only audit protection, last-owner rejection and atomic ownership transfer. |
+| Prisma schema diff                                 | No difference between the migrated database and the Prisma model. Custom SQL protections were exercised separately.                                                                                           |
+| `pnpm audit`                                       | Passed with no known vulnerabilities reported after patching the Prisma tooling's transitive `effect` dependency. Initial finding was GHSA-7589-6fvf-x4pw.                                                    |
+
+[Desktop screenshot](evidence/landing-1440.png) · [Mobile screenshot](evidence/landing-390.png)
+
+Docker Compose startup, hosted CI, actual OIDC, authenticated workspace E2E, pooled connections, connector operations, performance and backup/restore have no verification evidence yet. P0 release gates remain open.

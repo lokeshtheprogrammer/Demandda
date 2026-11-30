@@ -1,0 +1,37 @@
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.1-pg16
+    environment:
+      POSTGRES_DB: demandda
+      POSTGRES_USER: demandda_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a local PostgreSQL password}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+  redis:
+    image: redis:8.2.5-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+  minio:
+    profiles: [object-storage]
+    image: ${MINIO_IMAGE:-demandda-minio:local}
+    pull_policy: never
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        : "$${MINIO_ROOT_USER:?Set a local MinIO username}"
+        : "$${MINIO_ROOT_PASSWORD:?Set a local MinIO password}"
+        exec minio server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - objects:/data
+volumes:
+  postgres:
+  objects:

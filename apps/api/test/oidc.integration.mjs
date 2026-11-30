@@ -335,4 +335,12 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     limited = await app.inject({ url: path + "/login" });
   assert.equal(limited.statusCode, 429);
   assert.equal(limited.headers["retry-after"], "60");
+  // Release only the integration test's loopback counters before the browser suite.
+  const testKeys = ["login:127.0.0.1", "callback:127.0.0.1"].map((value) =>
+    createHash("sha256").update(value).digest("hex"),
+  );
+  await admin.query(
+    "DELETE FROM identity_rate_window WHERE key = ANY($1::text[])",
+    [testKeys],
+  );
 });

@@ -21,3 +21,11 @@ Executed on Windows using Node.js 24.22.3, pnpm 11.25.0 and a disposable native 
 [Desktop screenshot](evidence/landing-1440.png) · [Mobile screenshot](evidence/landing-390.png)
 
 Docker Compose startup, hosted CI, actual OIDC, authenticated workspace E2E, pooled connections, connector operations, performance and backup/restore have no verification evidence yet. P0 release gates remain open.
+
+## S0 and S1 continuation
+
+The earlier main branch baseline at `19d7d84b69967c4d9f8b94f55d13b1aee198a9eb` passed hosted Foundation checks. The local Windows host still has no Docker Engine or Compose command. [Baseline CI run](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46479180480)
+
+The continuation passed a frozen installation, dependency audit, lint, type checking, Prisma validation and generation, web and API builds, one foundation API test, and three Chromium public-route tests. A disposable PostgreSQL 16.16 cluster applied all five migrations with no Prisma drift. The signed-issuer integration test passed signature, issuer, audience, nonce and token-expiration checks, state replay, session rotation and revocation, CSRF, unauthorized cross-tenant workspace access, restricted database grants, pooled context reset and suspension handling. The SQL tenant-boundary suite also passed.
+
+The continuation PR tracks hosted Compose and authenticated browser verification. S0 and S1 remain open for the full stage acceptance criteria.

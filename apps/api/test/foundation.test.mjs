@@ -27,5 +27,5 @@ test("foundation API reports liveness and keeps workspace readiness disabled", a
   assert.deepEqual(auth.json(), { signInAvailable: false });
 
   const workspace = await app.inject({ url: "/api/v1/workspaces" });
-  assert.equal(workspace.statusCode, 404);
+  assert.equal(workspace.statusCode, 401);
 });

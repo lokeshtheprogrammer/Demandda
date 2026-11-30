@@ -1,4 +1,6 @@
 import "reflect-metadata";
+import { readAuthConfig } from "./auth/config.js";
+import { registerAuth } from "./auth/routes.js";
 import { randomUUID } from "node:crypto";
 import {
   ConsoleLogger,
@@ -35,17 +37,12 @@ class FoundationController {
       requestId: request.id,
     };
   }
-
-  @Get("auth/status")
-  authStatus() {
-    return { signInAvailable: false };
-  }
 }
 
 @Module({ controllers: [FoundationController] })
 class AppModule {}
 
-export async function createApp() {
+export async function createApp(env: NodeJS.ProcessEnv = process.env) {
   const adapter = new FastifyAdapter({
     bodyLimit: 64 * 1024,
     requestIdHeader: false,
@@ -56,6 +53,8 @@ export async function createApp() {
     reply.header("Cache-Control", "no-store");
     done();
   });
+
+  registerAuth(adapter, readAuthConfig(env));
 
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,

@@ -1,0 +1,338 @@
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import { Pool } from "pg";
+import { createApp } from "../dist/app.js";
+
+const origin = "https://app.example.invalid";
+const path = "/api/v1/auth";
+const adminUrl = process.env.MIGRATION_DATABASE_URL;
+const authUrl = process.env.DEMANDDA_TEST_AUTH_DATABASE_URL;
+
+test("OIDC code exchange validates claims and creates revocable PostgreSQL sessions", async (t) => {
+  assert.ok(adminUrl && authUrl, "Configure both disposable database URLs");
+  const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const wrongKey = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+  }).privateKey;
+  const jwk = {
+    ...keys.publicKey.export({ format: "jwk" }),
+    kid: "fixture",
+    alg: "RS256",
+    use: "sig",
+  };
+  let issuer;
+  let grants = 0;
+  let nextGrant;
+  const provider = createServer(async (request, response) => {
+    const json = (body, status = 200) => {
+      response.writeHead(status, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(body));
+    };
+    if (request.url === "/.well-known/openid-configuration") {
+      return json({
+        issuer,
+        authorization_endpoint: issuer + "/authorize",
+        token_endpoint: issuer + "/token",
+        jwks_uri: issuer + "/jwks",
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        token_endpoint_auth_methods_supported: ["client_secret_post"],
+        id_token_signing_alg_values_supported: ["RS256"],
+        code_challenge_methods_supported: ["S256"],
+      });
+    }
+    if (request.url === "/jwks") return json({ keys: [jwk] });
+    if (request.url !== "/token") return json({}, 404);
+    grants++;
+    let content = "";
+    for await (const chunk of request) content += chunk;
+    const body = new URLSearchParams(content);
+    if (
+      body.get("client_secret") !== "test-secret" ||
+      body.get("redirect_uri") !== origin + path + "/callback" ||
+      body.get("code") !== "fixture-code" ||
+      createHash("sha256")
+        .update(body.get("code_verifier") ?? "")
+        .digest("base64url") !== nextGrant.challenge
+    ) {
+      return json({ error: "invalid_grant" }, 400);
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const segment = (value) =>
+      Buffer.from(JSON.stringify(value)).toString("base64url");
+    const claims = {
+      iss: issuer,
+      sub: "fixture-user",
+      aud: "test-client",
+      iat: now,
+      exp: now + 60,
+      nonce: nextGrant.nonce,
+      ...nextGrant.claims,
+    };
+    const unsigned =
+      segment({ alg: "RS256", kid: "fixture" }) + "." + segment(claims);
+    const signature = sign(
+      "sha256",
+      Buffer.from(unsigned),
+      nextGrant.wrongSignature ? wrongKey : keys.privateKey,
+    );
+    return json({
+      access_token: "fixture-access",
+      token_type: "Bearer",
+      id_token: unsigned + "." + signature.toString("base64url"),
+    });
+  });
+  await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => provider.close(resolve)));
+  issuer = "http://127.0.0.1:" + provider.address().port;
+
+  const admin = new Pool({ connectionString: adminUrl });
+  t.after(() => admin.end());
+  const app = await createApp({
+    APP_ORIGIN: origin,
+    OIDC_ISSUER: issuer,
+    OIDC_CLIENT_ID: "test-client",
+    OIDC_CLIENT_SECRET: "test-secret",
+    AUTH_DATABASE_URL: authUrl,
+    OIDC_ALLOW_LOCAL_HTTP: "true",
+  });
+  await app.init();
+  t.after(() => app.close());
+
+  async function begin(prior) {
+    const start = await app.inject({
+      url: path + "/login",
+      headers: prior ? { cookie: prior } : {},
+    });
+    assert.equal(start.statusCode, 302);
+    const authorization = new URL(start.headers.location);
+    assert.equal(
+      authorization.searchParams.get("code_challenge_method"),
+      "S256",
+    );
+    assert.match(start.headers["set-cookie"], /HttpOnly; Secure; SameSite=Lax/);
+    nextGrant = {
+      nonce: authorization.searchParams.get("nonce"),
+      challenge: authorization.searchParams.get("code_challenge"),
+    };
+    return {
+      state: authorization.searchParams.get("state"),
+      cookie:
+        start.headers["set-cookie"].split(";")[0] + (prior ? "; " + prior : ""),
+    };
+  }
+
+  const callback = (attempt, state = attempt.state) =>
+    app.inject({
+      url:
+        path +
+        "/callback?" +
+        new URLSearchParams({ code: "fixture-code", state }),
+      headers: { cookie: attempt.cookie },
+    });
+  const session = (cookie) =>
+    app.inject({ url: path + "/session", headers: { cookie } });
+  const denied = (result) =>
+    assert.equal(result.headers.location, origin + "/login?error=sign-in");
+
+  assert.equal(
+    (await session("__Host-growth_session=" + "x".repeat(43))).statusCode,
+    401,
+  );
+  const invalidState = await begin();
+  denied(await callback(invalidState, "wrong-state"));
+  assert.equal(grants, 0);
+  for (const invalid of [
+    { wrongSignature: true },
+    { claims: { nonce: "wrong-nonce" } },
+    { claims: { aud: "wrong-audience" } },
+    { claims: { iss: "https://wrong.example.invalid" } },
+    { claims: { exp: 1 } },
+  ]) {
+    const attempt = await begin();
+    Object.assign(nextGrant, invalid);
+    denied(await callback(attempt));
+  }
+
+  const valid = await begin();
+  const login = await callback(valid);
+  assert.equal(login.headers.location, origin + "/app");
+  const sessionHeader = login.headers["set-cookie"].find((value) =>
+    value.startsWith("__Host-growth_session="),
+  );
+  assert.match(sessionHeader, /HttpOnly; Secure; SameSite=Lax/);
+  const firstCookie = sessionHeader.split(";")[0];
+  assert.equal((await session(firstCookie)).statusCode, 200);
+  const preReplay = grants;
+  denied(await callback(valid));
+  assert.equal(grants, preReplay);
+
+  const rotation = await callback(await begin(firstCookie));
+  const rotatedCookie = rotation.headers["set-cookie"]
+    .find((value) => value.startsWith("__Host-growth_session="))
+    .split(";")[0];
+  assert.notEqual(rotatedCookie, firstCookie);
+  assert.equal((await session(firstCookie)).statusCode, 401);
+  const signedIn = (await session(rotatedCookie)).json();
+  const workspaces = "/api/v1/workspaces";
+  const read = (cookie, suffix = "") =>
+    app.inject({ url: workspaces + suffix, headers: { cookie } });
+  const create = (cookie, csrf, payload) =>
+    app.inject({
+      method: "POST",
+      url: workspaces,
+      headers: { origin, cookie, "x-csrf-token": csrf },
+      payload,
+    });
+  const details = {
+    name: "First workspace",
+    slug: "first-workspace",
+    timezone: "UTC",
+    locale: "en",
+    currency: "INR",
+  };
+  assert.equal(
+    (await read("__Host-growth_session=" + "x".repeat(43))).statusCode,
+    401,
+  );
+  assert.deepEqual((await read(rotatedCookie)).json(), { data: [] });
+  assert.equal(
+    (await create(rotatedCookie, "a".repeat(64), details)).statusCode,
+    403,
+  );
+  assert.equal(
+    (
+      await create(rotatedCookie, signedIn.csrfToken, {
+        ...details,
+        role: "OWNER",
+      })
+    ).statusCode,
+    422,
+  );
+  const created = await create(rotatedCookie, signedIn.csrfToken, details);
+  assert.equal(created.statusCode, 201, created.payload);
+  const { id: workspaceId } = created.json().data;
+  assert.equal(
+    (await read(rotatedCookie, "/" + workspaceId)).json().data.role,
+    "OWNER",
+  );
+  assert.equal(
+    (await create(rotatedCookie, signedIn.csrfToken, details)).statusCode,
+    409,
+  );
+  assert.equal(
+    (
+      await admin.query(
+        "SELECT count(*)::int AS count FROM audit_event WHERE tenant_id = $1 AND action = 'workspace.created'",
+        [workspaceId],
+      )
+    ).rows[0].count,
+    1,
+  );
+
+  const second = await begin();
+  nextGrant.claims = { sub: "fixture-second-user" };
+  const secondLogin = await callback(second);
+  const secondCookie = secondLogin.headers["set-cookie"]
+    .find((value) => value.startsWith("__Host-growth_session="))
+    .split(";")[0];
+  assert.deepEqual((await read(secondCookie)).json(), { data: [] });
+  assert.equal((await read(secondCookie, "/" + workspaceId)).statusCode, 404);
+  const secondSession = (await session(secondCookie)).json();
+  const secondWorkspace = await create(secondCookie, secondSession.csrfToken, {
+    ...details,
+    slug: "second-workspace",
+    name: "Second workspace",
+  });
+  assert.equal(secondWorkspace.statusCode, 201);
+  assert.equal(
+    (await read(rotatedCookie, "/" + secondWorkspace.json().data.id))
+      .statusCode,
+    404,
+  );
+  assert.deepEqual(
+    (await read(rotatedCookie)).json().data.map((workspace) => workspace.id),
+    [workspaceId],
+  );
+
+  const runtime = new Pool({ connectionString: authUrl, max: 1 });
+  t.after(() => runtime.end());
+  await assert.rejects(runtime.query("SELECT * FROM tenant_member"), {
+    code: "42501",
+  });
+  const pooled = await runtime.connect();
+  try {
+    const firstToken = createHash("sha256")
+      .update(rotatedCookie.split("=")[1])
+      .digest("hex");
+    const secondToken = createHash("sha256")
+      .update(secondCookie.split("=")[1])
+      .digest("hex");
+    assert.equal(
+      (
+        await pooled.query(
+          "SELECT count(*)::int AS count FROM authorized_workspaces($1, $2)",
+          [firstToken, workspaceId],
+        )
+      ).rows[0].count,
+      1,
+    );
+    assert.equal(
+      (
+        await pooled.query(
+          "SELECT count(*)::int AS count FROM authorized_workspaces($1, $2)",
+          [secondToken, workspaceId],
+        )
+      ).rows[0].count,
+      0,
+    );
+    const settings = await pooled.query(
+      "SELECT nullif(current_setting('app.tenant_id', true), '') AS tenant, nullif(current_setting('app.workspace_user_id', true), '') AS actor",
+    );
+    assert.deepEqual(settings.rows[0], { tenant: null, actor: null });
+  } finally {
+    pooled.release();
+  }
+
+  await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [
+    workspaceId,
+  ]);
+  assert.equal((await read(rotatedCookie, "/" + workspaceId)).statusCode, 409);
+
+  const logout = (requestOrigin, csrf) =>
+    app.inject({
+      method: "POST",
+      url: path + "/logout",
+      headers: {
+        origin: requestOrigin,
+        cookie: rotatedCookie,
+        "x-csrf-token": csrf,
+      },
+    });
+  assert.equal(
+    (await logout("https://other.example.invalid", signedIn.csrfToken))
+      .statusCode,
+    403,
+  );
+  assert.equal((await logout(origin, "a".repeat(64))).statusCode, 403);
+  assert.equal((await logout(origin, signedIn.csrfToken)).statusCode, 204);
+  assert.equal((await session(rotatedCookie)).statusCode, 401);
+
+  const expired = await callback(await begin());
+  const expiredCookie = expired.headers["set-cookie"]
+    .find((value) => value.startsWith("__Host-growth_session="))
+    .split(";")[0];
+  await admin.query(
+    "UPDATE identity_session SET expires_at = now() - interval '1 second' WHERE user_id = $1",
+    [signedIn.userId],
+  );
+  assert.equal((await session(expiredCookie)).statusCode, 401);
+
+  let limited;
+  for (let i = 0; i < 45 && limited?.statusCode !== 429; i++)
+    limited = await app.inject({ url: path + "/login" });
+  assert.equal(limited.statusCode, 429);
+  assert.equal(limited.headers["retry-after"], "60");
+});

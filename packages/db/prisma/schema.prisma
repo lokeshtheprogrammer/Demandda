@@ -58,6 +58,7 @@ model UserAccount {
   createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
   memberships    TenantMember[]
+  sessions IdentitySession[]
 
   @@unique([oidcIssuer, oidcSubject])
   @@map("user_account")
@@ -123,4 +124,36 @@ model AuditEvent {
   @@index([tenantId, actorId])
   @@index([tenantId, occurredAt])
   @@map("audit_event")
+}
+
+model OidcLoginAttempt {
+  bindingHash String @id @map("binding_hash")
+  state String
+  nonce String
+  verifier String
+  expiresAt DateTime @map("expires_at") @db.Timestamptz
+
+  @@index([expiresAt])
+  @@map("oidc_login_attempt")
+}
+
+model IdentitySession {
+  tokenHash String @id @map("token_hash")
+  userId String @map("user_id") @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz
+  user UserAccount @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("identity_session")
+}
+
+model IdentityRateWindow {
+  key String
+  windowStart DateTime @map("window_start") @db.Timestamptz
+  hits Int
+
+  @@id([key, windowStart])
+  @@index([windowStart])
+  @@map("identity_rate_window")
 }

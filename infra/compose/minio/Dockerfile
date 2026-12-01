@@ -4,7 +4,7 @@ ARG MINIO_COMMIT=9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a
 RUN git clone https://github.com/minio/minio.git /src \
     && cd /src \
     && git checkout --detach "$MINIO_COMMIT" \
-    && go build -trimpath -ldflags='-s -w' -o /out/minio ./cmd/minio
+    && go build -trimpath -ldflags='-s -w' -o /out/minio .
 
 FROM debian:bookworm-slim
 RUN apt-get update \

@@ -264,7 +264,7 @@ h3 {
   background: var(--surface-muted);
 }
 .example-card dt {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 12px;
 }
 .example-card dd {

@@ -17,7 +17,7 @@ CREATE TABLE public.business_fact (
   CHECK (valid_until IS NULL OR valid_until > valid_from)
 );
 CREATE UNIQUE INDEX business_fact_active_key ON public.business_fact(tenant_id, fact_key) WHERE superseded_at IS NULL;
-CREATE INDEX business_fact_history ON public.business_fact(tenant_id, fact_key, superseded_at);
+CREATE INDEX business_fact_tenant_id_fact_key_superseded_at_idx ON public.business_fact(tenant_id, fact_key, superseded_at);
 
 ALTER TABLE public.business_fact ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.business_fact FORCE ROW LEVEL SECURITY;

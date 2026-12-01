@@ -49,3 +49,7 @@ Both hosted checks passed for the team and profile commit `ff51aceb4fdff2b4cb8a7
 The offering revision adds the eighth migration and covers exact price conversion through the PostgreSQL API, unknown prices, duplicate tenant-local SKUs, forbidden cross-tenant reads and invalid ranges. The authenticated browser test adds catalog creation and reload persistence, and checks accessibility on the offering screen.
 
 The offering lifecycle migration passed on a disposable PostgreSQL 16 database. The integration and Chromium tests verified edits, stale-version rejection, SKU identity protection, cross-tenant denial and archiving. Archive preserved the stored offering and marked its Twin entity archived. Prisma reported no drift.
+
+The offering lifecycle commit `9db568d7ac1954ccd7870c3cee31ab3de7cee020` passed both hosted jobs. [Offering lifecycle CI](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46494928757)
+
+Fresh PostgreSQL applied all ten migrations for the capacity revision. The signed-OIDC integration and authenticated Chromium test passed capacity persistence, unknown quantity, overlap rejection, tenant access, and the offering unit guard. The boundary SQL suite passed and Prisma found no schema drift. Earlier local attempts caught a SQL delimiter and a missing HTTP conflict mapping, both corrected before the passing run.

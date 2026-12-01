@@ -108,6 +108,22 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     fullPage: true,
   });
   await page
+    .getByRole("link", { name: "Capacity for Commercial planter" })
+    .click();
+  await page.getByLabel("Start date").fill("2027-01-01");
+  await page.getByLabel("End date (excluded)").fill("2027-01-08");
+  await page.getByLabel("Available quantity in plant").fill("500.25");
+  await page.getByRole("button", { name: "Save window" }).click();
+  await expect(page.getByText("Available 500.25 plant")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Available 500.25 plant")).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-capacity.png"),
+    fullPage: true,
+  });
+  await page.getByRole("link", { name: "Offerings", exact: true }).click();
+  await page
     .getByText("Edit or archive Commercial planter", { exact: true })
     .click();
   const edit = page

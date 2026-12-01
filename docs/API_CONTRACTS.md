@@ -31,3 +31,7 @@ Mutations require the active session, matching Origin and CSRF token. A stale ed
 
 - `PATCH /api/v1/workspaces/{id}/twin/offerings/{offeringId}` updates an active offering for an owner or administrator. It accepts the offering fields and its expected version. The SKU identifies the offering and stays fixed.
 - `DELETE /api/v1/workspaces/{id}/twin/offerings/{offeringId}` accepts the expected version and archives the offering and its Twin entity. Both operations are audited. A stale version returns 409.
+
+- `GET /api/v1/workspaces/{id}/twin/offerings/{offeringId}/capacity` returns the active offering and its linked capacity windows.
+- `POST` on the same route declares a window as `from`, `until` and `available`. Dates are UTC midnight, the end date is exclusive, and the optional quantity is an exact decimal string. A blank quantity is unknown. The operation requires an owner or administrator, a matching Origin and CSRF token, and returns 409 for overlap.
+- Offering unit changes return 409 once linked capacity exists. Archived offerings cannot receive new declarations.

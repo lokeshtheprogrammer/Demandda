@@ -552,6 +552,77 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     ).statusCode,
     404,
   );
+  const capacityUrl = offeringsUrl + "/" + persistedOffering.id + "/capacity";
+  const capacity = (cookie, csrfToken, payload) =>
+    app.inject({
+      url: capacityUrl,
+      method: payload ? "POST" : "GET",
+      headers: { cookie, origin, "x-csrf-token": csrfToken },
+      payload,
+    });
+  const window = {
+    from: "2027-01-01",
+    until: "2027-01-08",
+    available: "500.25",
+  };
+  assert.equal(
+    (await capacity(secondCookie, secondSession.csrfToken)).statusCode,
+    404,
+  );
+  assert.equal(
+    (
+      await capacity(rotatedCookie, signedIn.csrfToken, {
+        ...window,
+        from: "2027-02-30",
+      })
+    ).statusCode,
+    422,
+  );
+  const declared = await capacity(rotatedCookie, signedIn.csrfToken, window);
+  assert.equal(declared.statusCode, 201, declared.payload);
+  const overlaps = await capacity(rotatedCookie, signedIn.csrfToken, {
+    ...window,
+    from: "2027-01-07",
+    until: "2027-01-09",
+  });
+  assert.equal(overlaps.statusCode, 409);
+  const adjacent = await capacity(rotatedCookie, signedIn.csrfToken, {
+    from: "2027-01-08",
+    until: "2027-01-15",
+    available: "",
+  });
+  assert.equal(adjacent.statusCode, 201);
+  const windows = (await capacity(rotatedCookie, signedIn.csrfToken)).json()
+    .data;
+  assert.equal(windows[0].available, "500.250000");
+  assert.equal(windows[0].verification, "DECLARED");
+  assert.equal(windows[1].available, null);
+  const simultaneous = {
+    from: "2027-01-15",
+    until: "2027-01-22",
+    available: "0",
+  };
+  const statuses = (
+    await Promise.all([
+      capacity(rotatedCookie, signedIn.csrfToken, simultaneous),
+      capacity(rotatedCookie, signedIn.csrfToken, simultaneous),
+    ])
+  )
+    .map((result) => result.statusCode)
+    .sort();
+  assert.deepEqual(statuses, [201, 409]);
+  await assert.rejects(runtime.query("SELECT * FROM operational_capacity"), {
+    code: "42501",
+  });
+  const incompatible = await changeOffering(
+    rotatedCookie,
+    signedIn.csrfToken,
+    "PATCH",
+    { ...newOffering, unitCode: "crate", version: "1" },
+  );
+  assert.equal(incompatible.statusCode, 409);
+  assert.equal(incompatible.json().code, "OFFERING_UNIT_HAS_CAPACITY");
+
   const updatedOffering = await changeOffering(
     rotatedCookie,
     signedIn.csrfToken,

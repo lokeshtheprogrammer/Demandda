@@ -1,3 +1,4 @@
+import { registerCapacity } from "./capacity-routes.js";
 import { registerOfferings } from "./offering-routes.js";
 import { registerTeam } from "./team-routes.js";
 import { registerBusinessProfile } from "./business-profile-routes.js";
@@ -34,6 +35,7 @@ export function registerAuth(
   registerBusinessProfile(adapter, store, config?.appOrigin);
   registerTeam(adapter, store, config?.appOrigin);
   registerOfferings(adapter, store, config?.appOrigin);
+  registerCapacity(adapter, store, config?.appOrigin);
   let provider: Promise<oidc.Configuration> | undefined;
   const discover = () =>
     (provider ??= oidc

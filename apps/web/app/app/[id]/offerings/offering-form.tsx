@@ -55,11 +55,13 @@ export function OfferingForm({
         setError(
           result.code === "OFFERING_SKU_TAKEN"
             ? "This SKU already exists."
-            : result.code === "OFFERING_VERSION_CONFLICT"
-              ? "This offering changed. Refresh and try again."
-              : response.status === 422
-                ? "Check the offering fields and the price range."
-                : "The offering could not be saved.",
+            : result.code === "OFFERING_UNIT_HAS_CAPACITY"
+              ? "This offering has capacity recorded in its current unit."
+              : result.code === "OFFERING_VERSION_CONFLICT"
+                ? "This offering changed. Refresh and try again."
+                : response.status === 422
+                  ? "Check the offering fields and the price range."
+                  : "The offering could not be saved.",
         );
         return;
       }

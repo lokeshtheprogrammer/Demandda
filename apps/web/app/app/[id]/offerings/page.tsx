@@ -65,6 +65,9 @@ export default async function OfferingsPage({
                 </p>
                 {offering.description && <p>{offering.description}</p>}
                 <p>{pricing(offering)}</p>
+                <Link href={`/app/${id}/offerings/${offering.id}/capacity`}>
+                  Capacity for {offering.name}
+                </Link>
                 {offering.minOrder && (
                   <p>
                     Minimum order{" "}

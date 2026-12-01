@@ -84,6 +84,9 @@ model Tenant {
 
   offerings BusinessOffering[]
 
+  capacityWindows OperationalCapacity[]
+  capacityLinks   OfferingCapacityLink[]
+
   @@map("tenant")
 }
 
@@ -175,15 +178,16 @@ enum TwinEntityKind {
 }
 
 model TwinEntity {
-  id          String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId    String            @map("tenant_id") @db.Uuid
-  kind        TwinEntityKind
-  externalKey String?           @map("external_key")
-  archivedAt  DateTime?         @map("archived_at") @db.Timestamptz
-  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz
-  tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  profile     BusinessProfile?
-  offering    BusinessOffering?
+  id              String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String                @map("tenant_id") @db.Uuid
+  kind            TwinEntityKind
+  externalKey     String?               @map("external_key")
+  archivedAt      DateTime?             @map("archived_at") @db.Timestamptz
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  tenant          Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  profile         BusinessProfile?
+  offering        BusinessOffering?
+  capacityWindows OperationalCapacity[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, id, kind])
@@ -214,32 +218,76 @@ model BusinessProfile {
 }
 
 model BusinessOffering {
-  id                String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId          String         @map("tenant_id") @db.Uuid
-  entityId          String         @map("entity_id") @db.Uuid
-  entityKind        TwinEntityKind @default(OFFERING) @map("entity_kind")
-  sku               String         @db.VarChar(64)
-  name              String         @db.VarChar(100)
-  description       String?        @db.VarChar(2000)
-  category          String         @db.VarChar(100)
-  unitCode          String         @map("unit_code") @db.VarChar(32)
-  variantsJson      Json           @default("[]") @map("variants_json")
-  basePriceMinMicro BigInt?        @map("base_price_min_micro")
-  basePriceMaxMicro BigInt?        @map("base_price_max_micro")
-  currency          String         @db.Char(3)
-  minOrderQty       Decimal?       @map("min_order_qty") @db.Decimal(24, 6)
-  maxOrderQty       Decimal?       @map("max_order_qty") @db.Decimal(24, 6)
-  leadDaysMin       Int?           @map("lead_days_min")
-  leadDaysMax       Int?           @map("lead_days_max")
-  isActive          Boolean        @default(true) @map("is_active")
-  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt         DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
-  rowVersion        BigInt         @default(1) @map("row_version")
-  tenant            Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  entity            TwinEntity     @relation(fields: [tenantId, entityId, entityKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: NoAction)
+  id                String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String                 @map("tenant_id") @db.Uuid
+  entityId          String                 @map("entity_id") @db.Uuid
+  entityKind        TwinEntityKind         @default(OFFERING) @map("entity_kind")
+  sku               String                 @db.VarChar(64)
+  name              String                 @db.VarChar(100)
+  description       String?                @db.VarChar(2000)
+  category          String                 @db.VarChar(100)
+  unitCode          String                 @map("unit_code") @db.VarChar(32)
+  variantsJson      Json                   @default("[]") @map("variants_json")
+  basePriceMinMicro BigInt?                @map("base_price_min_micro")
+  basePriceMaxMicro BigInt?                @map("base_price_max_micro")
+  currency          String                 @db.Char(3)
+  minOrderQty       Decimal?               @map("min_order_qty") @db.Decimal(24, 6)
+  maxOrderQty       Decimal?               @map("max_order_qty") @db.Decimal(24, 6)
+  leadDaysMin       Int?                   @map("lead_days_min")
+  leadDaysMax       Int?                   @map("lead_days_max")
+  isActive          Boolean                @default(true) @map("is_active")
+  createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  rowVersion        BigInt                 @default(1) @map("row_version")
+  tenant            Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  entity            TwinEntity             @relation(fields: [tenantId, entityId, entityKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: NoAction)
+  capacityLinks     OfferingCapacityLink[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, sku])
   @@unique([tenantId, entityId, entityKind])
   @@map("business_offering")
+}
+
+model OperationalCapacity {
+  id                String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String                 @map("tenant_id") @db.Uuid
+  entityId          String                 @map("entity_id") @db.Uuid
+  entityKind        TwinEntityKind         @default(RESOURCE) @map("entity_kind")
+  resourceCode      String                 @map("resource_code")
+  resourceType      String                 @map("resource_type")
+  name              String                 @db.VarChar(100)
+  unitCode          String                 @map("unit_code") @db.VarChar(32)
+  periodStart       DateTime               @map("period_start") @db.Timestamptz
+  periodEnd         DateTime               @map("period_end") @db.Timestamptz
+  availableQty      Decimal?               @map("available_qty") @db.Decimal(24, 6)
+  reservedQty       Decimal                @default(0) @map("reserved_qty") @db.Decimal(24, 6)
+  verificationState String                 @default("DECLARED") @map("verification_state")
+  createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  tenant            Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  entity            TwinEntity             @relation(fields: [tenantId, entityId, entityKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: NoAction)
+  links             OfferingCapacityLink[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, resourceCode, periodStart, periodEnd], map: "operational_capacity_resource_window_key")
+  @@map("operational_capacity")
+}
+
+model OfferingCapacityLink {
+  id                         String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId                   String              @map("tenant_id") @db.Uuid
+  offeringId                 String              @map("offering_id") @db.Uuid
+  capacityId                 String              @map("capacity_id") @db.Uuid
+  resourceQtyPerOfferingUnit Decimal             @map("resource_qty_per_offering_unit") @db.Decimal(24, 6)
+  resourceUnitCode           String              @map("resource_unit_code") @db.VarChar(32)
+  maxLeadDays                Int?                @map("max_lead_days")
+  createdAt                  DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  tenant                     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  offering                   BusinessOffering    @relation(fields: [tenantId, offeringId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  capacity                   OperationalCapacity @relation(fields: [tenantId, capacityId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, offeringId, capacityId])
+  @@index([tenantId, capacityId])
+  @@map("offering_capacity_link")
 }

@@ -185,6 +185,16 @@ export function registerOfferings(
             ) {
               return reply.code(409).send({ code: "OFFERING_SKU_TAKEN" });
             }
+            if (
+              error &&
+              typeof error === "object" &&
+              "constraint" in error &&
+              error.constraint === "offering_unit_has_capacity"
+            ) {
+              return reply
+                .code(409)
+                .send({ code: "OFFERING_UNIT_HAS_CAPACITY" });
+            }
             request.log.error(
               { requestId: request.id },
               "Offering request failed",

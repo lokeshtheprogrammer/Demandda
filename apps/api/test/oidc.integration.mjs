@@ -793,7 +793,7 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   );
   await admin.query(
     "INSERT INTO tenant_member (tenant_id, user_id, role, status, joined_at) VALUES ($1, $2, 'OPERATOR', 'ACTIVE', now())",
-    [workspaceId, secondUser],
+    [workspaceId, secondSession.userId],
   );
   assert.equal((await facts(secondCookie)).statusCode, 200);
   assert.equal(
@@ -802,7 +802,7 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   );
   await admin.query(
     "DELETE FROM tenant_member WHERE tenant_id = $1 AND user_id = $2",
-    [workspaceId, secondUser],
+    [workspaceId, secondSession.userId],
   );
 
   await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [

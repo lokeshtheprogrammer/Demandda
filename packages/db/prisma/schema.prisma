@@ -263,13 +263,15 @@ model OperationalCapacity {
   availableQty      Decimal?               @map("available_qty") @db.Decimal(24, 6)
   reservedQty       Decimal                @default(0) @map("reserved_qty") @db.Decimal(24, 6)
   verificationState String                 @default("DECLARED") @map("verification_state")
+  withdrawnAt       DateTime?              @map("withdrawn_at") @db.Timestamptz
+  revision          Int                    @default(1)
   createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz
   tenant            Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   entity            TwinEntity             @relation(fields: [tenantId, entityId, entityKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: NoAction)
   links             OfferingCapacityLink[]
 
   @@unique([tenantId, id])
-  @@unique([tenantId, resourceCode, periodStart, periodEnd], map: "operational_capacity_resource_window_key")
+  @@unique([tenantId, resourceCode, periodStart, periodEnd, revision], map: "operational_capacity_resource_window_key")
   @@map("operational_capacity")
 }
 

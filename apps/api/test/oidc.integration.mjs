@@ -614,6 +614,60 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   await assert.rejects(runtime.query("SELECT * FROM operational_capacity"), {
     code: "42501",
   });
+  const withdraw = (cookie, csrfToken, windowId) =>
+    app.inject({
+      url: capacityUrl + "/" + windowId,
+      method: "DELETE",
+      headers: { cookie, origin, "x-csrf-token": csrfToken },
+    });
+  assert.equal(
+    (await withdraw(secondCookie, secondSession.csrfToken, windows[0].id))
+      .statusCode,
+    404,
+  );
+  const removed = await withdraw(
+    rotatedCookie,
+    signedIn.csrfToken,
+    windows[0].id,
+  );
+  assert.equal(removed.statusCode, 200, removed.payload);
+  assert.equal(
+    (await withdraw(rotatedCookie, signedIn.csrfToken, windows[0].id))
+      .statusCode,
+    409,
+  );
+  const replacement = await capacity(rotatedCookie, signedIn.csrfToken, {
+    ...window,
+    available: "480",
+  });
+  assert.equal(replacement.statusCode, 201, replacement.payload);
+  const history = await admin.query(
+    "SELECT withdrawn_at, available_qty::text AS quantity FROM operational_capacity WHERE id = $1",
+    [windows[0].id],
+  );
+  assert.ok(history.rows[0].withdrawn_at);
+  assert.equal(history.rows[0].quantity, "500.250000");
+  assert.equal(
+    (await capacity(rotatedCookie, signedIn.csrfToken))
+      .json()
+      .data.some((item) => item.id === windows[0].id),
+    false,
+  );
+  await admin.query(
+    "UPDATE operational_capacity SET reserved_qty = 1 WHERE id = $1",
+    [replacement.json().data.id],
+  );
+  assert.equal(
+    (
+      await withdraw(
+        rotatedCookie,
+        signedIn.csrfToken,
+        replacement.json().data.id,
+      )
+    ).statusCode,
+    409,
+  );
+
   const incompatible = await changeOffering(
     rotatedCookie,
     signedIn.csrfToken,

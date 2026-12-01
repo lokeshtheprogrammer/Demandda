@@ -35,3 +35,5 @@ Mutations require the active session, matching Origin and CSRF token. A stale ed
 - `GET /api/v1/workspaces/{id}/twin/offerings/{offeringId}/capacity` returns the active offering and its linked capacity windows.
 - `POST` on the same route declares a window as `from`, `until` and `available`. Dates are UTC midnight, the end date is exclusive, and the optional quantity is an exact decimal string. A blank quantity is unknown. The operation requires an owner or administrator, a matching Origin and CSRF token, and returns 409 for overlap.
 - Offering unit changes return 409 once linked capacity exists. Archived offerings cannot receive new declarations.
+
+- `DELETE /api/v1/workspaces/{id}/twin/offerings/{offeringId}/capacity/{windowId}` withdraws an unverified declaration with zero reserved quantity. It requires owner/admin authority and CSRF validation. Withdrawal keeps the historical row, records an audit event, and lets the owner redeclare the same window under a new revision.

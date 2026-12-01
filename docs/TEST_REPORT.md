@@ -53,3 +53,7 @@ The offering lifecycle migration passed on a disposable PostgreSQL 16 database. 
 The offering lifecycle commit `9db568d7ac1954ccd7870c3cee31ab3de7cee020` passed both hosted jobs. [Offering lifecycle CI](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46494928757)
 
 Fresh PostgreSQL applied all ten migrations for the capacity revision. The signed-OIDC integration and authenticated Chromium test passed capacity persistence, unknown quantity, overlap rejection, tenant access, and the offering unit guard. The boundary SQL suite passed and Prisma found no schema drift. Earlier local attempts caught a SQL delimiter and a missing HTTP conflict mapping, both corrected before the passing run.
+
+Both hosted jobs passed for the initial capacity commit `63eaf1164463e0eda414aa0b61157fb1602bd04c`. [Capacity CI](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46564283729)
+
+The withdrawal revision passed all eleven fresh migrations locally, the signed OIDC/PostgreSQL suite, the authenticated browser journey, and the tenant-boundary SQL suite. The tests verified withdrawal, safe replacement, revision persistence, denial across tenants, and rejection when capacity has a reservation. Prisma reported no schema drift.

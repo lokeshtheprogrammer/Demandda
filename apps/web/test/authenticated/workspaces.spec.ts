@@ -122,6 +122,14 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     path: testInfo.outputPath("workspace-capacity.png"),
     fullPage: true,
   });
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Withdraw window" }).click();
+  await expect(page.getByText("No capacity windows declared.")).toBeVisible();
+  await page.getByLabel("Start date").fill("2027-01-01");
+  await page.getByLabel("End date (excluded)").fill("2027-01-08");
+  await page.getByLabel("Available quantity in plant").fill("480");
+  await page.getByRole("button", { name: "Save window" }).click();
+  await expect(page.getByText("Available 480 plant")).toBeVisible();
   await page.getByRole("link", { name: "Offerings", exact: true }).click();
   await page
     .getByText("Edit or archive Commercial planter", { exact: true })

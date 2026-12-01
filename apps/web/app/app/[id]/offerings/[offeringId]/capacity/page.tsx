@@ -1,3 +1,4 @@
+import { WithdrawCapacity } from "./withdraw-capacity";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { accountApi, type Workspace } from "../../../../account-api";
@@ -42,6 +43,10 @@ export default async function CapacityPage({
   const role = ready
     ? ((await workspace.json()) as { data: Workspace }).data.role
     : "";
+  const csrf =
+    ready && ["OWNER", "ADMIN"].includes(role)
+      ? ((await session.json()) as { csrfToken: string }).csrfToken
+      : undefined;
   return (
     <main id="main" className="workspace-main">
       <nav aria-label="Breadcrumb">
@@ -71,15 +76,23 @@ export default async function CapacityPage({
                   Reserved {quantity(item.reserved)} {item.unitCode} ·{" "}
                   {item.verification === "VERIFIED" ? "Verified" : "Declared"}
                 </p>
+                {csrf &&
+                  item.verification === "DECLARED" &&
+                  /^0(?:\.0+)?$/.test(item.reserved) && (
+                    <WithdrawCapacity
+                      path={`/api/v1/workspaces/${id}/twin/offerings/${offeringId}/capacity/${item.id}`}
+                      csrf={csrf}
+                    />
+                  )}
               </li>
             ))}
           </ul>
-          {["OWNER", "ADMIN"].includes(role) && (
+          {csrf && (
             <CapacityForm
               workspaceId={id}
               offeringId={offeringId}
               unit={selected.offering.unitCode}
-              csrf={((await session.json()) as { csrfToken: string }).csrfToken}
+              csrf={csrf}
             />
           )}
         </>

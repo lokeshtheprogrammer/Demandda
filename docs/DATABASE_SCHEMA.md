@@ -13,3 +13,5 @@ The business profile migration creates `twin_entity` and `business_profile`, wit
 The offering migration adds `business_offering` with forced RLS, workspace-local SKU uniqueness, an OFFERING-kind composite foreign key, `numeric(24,6)` order quantities and signed bigint monetary micro-units constrained to nonnegative prices. Both price bounds are present together or both are unknown.
 
 Capacity declarations create `operational_capacity` windows and tenant-aware `offering_capacity_link` records. A manually declared window uses the offering unit and one resource unit per offering unit. Quantities are exact decimals. Tenant row locking serializes overlap checks and offering changes. A database trigger preserves the offering unit after a capacity link exists.
+
+A capacity correction withdraws the previous record by timestamp and keeps the numeric quantity and links unchanged for audit. A replacement for the same boundaries gets the next revision under the workspace lock. Overlap checks use active declarations. The withdrawal operation rejects reserved and independently verified records.

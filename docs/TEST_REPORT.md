@@ -36,6 +36,10 @@ A startup configuration review found that malformed URL input could appear in a 
 
 S0 and S1 remain open for the full stage acceptance criteria. MinIO startup, production OIDC and team administration remain unverified or unimplemented as recorded in the stage status.
 
+## S0 completion
+
+Hosted CI passed at `615c375796f872d86dcb015bb46eec5642ecc107`. The public-route Chromium suite passed after an AA contrast correction. The Compose job built the pinned MinIO source revision, started it with private credentials, wrote and read a signed S3 object, restarted Compose, then verified that object persisted. [S0 completion CI](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46570059673)
+
 ## Main integration and workspace continuation
 
 PR #1 was integrated at `fe5c542f9ce378a551d9355ac9e58e7acab7bdf7`. Both the standard checks and the hosted Docker Compose job passed on main. [Integration run](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46489059376)

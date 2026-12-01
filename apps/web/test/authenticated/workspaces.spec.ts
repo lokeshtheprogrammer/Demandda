@@ -168,6 +168,7 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await page.getByLabel("Unit code").fill("UNIT");
   await page.getByRole("button", { name: "Save fact" }).click();
   await expect(page.getByText("120 UNIT")).toHaveCount(1);
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page.getByRole("link", { name: "Manage team" }).click();
   await expect(
     page.getByRole("heading", { name: "Team", exact: true }),

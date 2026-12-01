@@ -86,8 +86,29 @@ model Tenant {
 
   capacityWindows OperationalCapacity[]
   capacityLinks   OfferingCapacityLink[]
+  facts           BusinessFact[]
 
   @@map("tenant")
+}
+
+model BusinessFact {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  factKey           String   @map("fact_key") @db.VarChar(100)
+  valueJson         Json     @map("value_json")
+  unitCode          String?  @map("unit_code") @db.VarChar(32)
+  sourceKind        String   @map("source_kind") @db.VarChar(32)
+  sourceReference   String?  @map("source_reference") @db.VarChar(2048)
+  verificationState String   @default("DECLARED") @map("verification_state") @db.VarChar(16)
+  validFrom         DateTime @default(now()) @map("valid_from") @db.Timestamptz
+  validUntil        DateTime? @map("valid_until") @db.Timestamptz
+  supersededAt      DateTime? @map("superseded_at") @db.Timestamptz
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, factKey, supersededAt])
+  @@map("business_fact")
 }
 
 model TenantMember {

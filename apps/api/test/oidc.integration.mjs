@@ -736,10 +736,83 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   assert.equal(archived.rows[0].is_active, false);
   assert.ok(archived.rows[0].archived_at);
 
+  const facts = (cookie, csrf, payload) =>
+    app.inject({
+      method: payload ? "POST" : "GET",
+      url: workspaces + "/" + workspaceId + "/twin/facts",
+      headers: payload ? { cookie, origin, "x-csrf-token": csrf } : { cookie },
+      payload,
+    });
+  assert.deepEqual((await facts(rotatedCookie)).json(), { data: [] });
+  assert.equal(
+    (
+      await facts(rotatedCookie, signedIn.csrfToken, {
+        key: "!",
+        value: 1,
+        sourceKind: "BAD",
+      })
+    ).statusCode,
+    422,
+  );
+  const fact = {
+    key: "capacity.daily_units",
+    value: 100,
+    unitCode: "UNIT",
+    sourceKind: "MANUAL",
+    validUntil: "2030-01-01T00:00:00.000Z",
+  };
+  assert.equal(
+    (await facts(rotatedCookie, signedIn.csrfToken, fact)).statusCode,
+    201,
+  );
+  assert.equal(
+    (await facts(rotatedCookie, signedIn.csrfToken, { ...fact, value: 120 }))
+      .statusCode,
+    201,
+  );
+  assert.equal((await facts(rotatedCookie)).json().data.length, 1);
+  assert.equal((await facts(rotatedCookie)).json().data[0].value, 120);
+  const factAudit = await admin.query(
+    "SELECT action, count(*)::int AS count FROM audit_event WHERE tenant_id=$1 AND action LIKE 'business_fact.%' GROUP BY action",
+    [workspaceId],
+  );
+  assert.deepEqual(
+    factAudit.rows.sort((a, b) => a.action.localeCompare(b.action)),
+    [
+      { action: "business_fact.recorded", count: 2 },
+      { action: "business_fact.superseded", count: 1 },
+    ],
+  );
+  assert.equal(
+    (await facts(secondCookie, secondSession.csrfToken)).statusCode,
+    404,
+  );
+  assert.equal(
+    (await facts(secondCookie, secondSession.csrfToken, fact)).statusCode,
+    404,
+  );
+  await admin.query(
+    "INSERT INTO tenant_member (tenant_id, user_id, role, status, joined_at) VALUES ($1, $2, 'OPERATOR', 'ACTIVE', now())",
+    [workspaceId, secondUser],
+  );
+  assert.equal((await facts(secondCookie)).statusCode, 200);
+  assert.equal(
+    (await facts(secondCookie, secondSession.csrfToken, fact)).statusCode,
+    403,
+  );
+  await admin.query(
+    "DELETE FROM tenant_member WHERE tenant_id = $1 AND user_id = $2",
+    [workspaceId, secondUser],
+  );
+
   await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [
     workspaceId,
   ]);
   assert.equal((await read(rotatedCookie, "/" + workspaceId)).statusCode, 409);
+  assert.equal(
+    (await facts(rotatedCookie, signedIn.csrfToken, fact)).statusCode,
+    409,
+  );
 
   const logout = (requestOrigin, csrf) =>
     app.inject({

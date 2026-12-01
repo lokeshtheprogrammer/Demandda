@@ -52,6 +52,9 @@ export default async function WorkspaceHome({
       <p>
         <Link href={`/app/${id}/offerings`}>View offerings</Link>
       </p>
+      <p>
+        <Link href={`/app/${id}/facts`}>View business facts</Link>
+      </p>
       {["OWNER", "ADMIN"].includes(workspace.role) && (
         <Link href={`/app/${id}/team`}>Manage team</Link>
       )}

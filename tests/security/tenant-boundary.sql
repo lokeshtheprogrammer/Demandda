@@ -72,6 +72,10 @@ BEGIN
        OR has_table_privilege(current_user, 'user_account', 'SELECT')
        OR has_table_privilege(current_user, 'tenant', 'SELECT')
        OR has_table_privilege(current_user, 'tenant_member', 'UPDATE')
+       OR has_table_privilege(current_user, 'business_fact', 'SELECT')
+       OR has_table_privilege(current_user, 'business_fact', 'INSERT')
+       OR has_table_privilege(current_user, 'business_fact', 'UPDATE')
+       OR has_table_privilege(current_user, 'business_fact', 'DELETE')
        OR has_table_privilege(current_user, 'audit_event', 'UPDATE')
        OR has_table_privilege(current_user, 'audit_event', 'DELETE')
        OR has_table_privilege(current_user, 'audit_event', 'TRUNCATE') THEN
@@ -128,5 +132,61 @@ BEGIN
         RAISE EXCEPTION 'Rolled-back context leaked';
     END IF;
 END $$;
+
+SAVEPOINT business_fact_check;
+RESET ROLE;
+INSERT INTO identity_session (token_hash, user_id, expires_at)
+VALUES ('synthetic-fact-session', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    first_id uuid;
+    second_id uuid;
+BEGIN
+    res := public.workspace_business_facts(
+        'synthetic-fact-session',
+        '20000000-0000-4000-8000-000000000001',
+        jsonb_build_object('key', 'capacity.daily_units', 'value', 100, 'unitCode', 'UNIT', 'sourceKind', 'MANUAL'),
+        'fact-req-1'
+    );
+    first_id := (res->'data'->>'id')::uuid;
+    IF first_id IS NULL THEN
+        RAISE EXCEPTION 'Expected business_fact id on initial record, got %', res;
+    END IF;
+
+    res := public.workspace_business_facts(
+        'synthetic-fact-session',
+        '20000000-0000-4000-8000-000000000001',
+        jsonb_build_object('key', 'capacity.daily_units', 'value', 120, 'unitCode', 'UNIT', 'sourceKind', 'DOCUMENT', 'sourceReference', 'doc-1'),
+        'fact-req-2'
+    );
+    second_id := (res->'data'->>'id')::uuid;
+    IF second_id IS NULL OR second_id = first_id THEN
+        RAISE EXCEPTION 'Expected new business_fact id on supersede, got %', res;
+    END IF;
+
+    res := public.workspace_business_facts('synthetic-fact-session', '20000000-0000-4000-8000-000000000001');
+    IF jsonb_array_length(res->'data') <> 1 OR (res->'data'->0->>'id')::uuid <> second_id THEN
+        RAISE EXCEPTION 'Expected only active business_fact for tenant A, got %', res;
+    END IF;
+
+    res := public.workspace_business_facts('synthetic-fact-session', '20000000-0000-4000-8000-000000000002');
+    IF jsonb_array_length(res->'data') <> 0 THEN
+        RAISE EXCEPTION 'Tenant B exposed tenant A business_fact: %', res;
+    END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM business_fact WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND superseded_at IS NOT NULL) <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'business_fact.superseded') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'business_fact.recorded') <> 2 THEN
+        RAISE EXCEPTION 'Expected superseded fact and audit trail rows';
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT business_fact_check;
 
 ROLLBACK;

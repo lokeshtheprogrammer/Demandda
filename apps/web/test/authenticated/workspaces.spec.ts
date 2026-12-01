@@ -165,6 +165,7 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   ).toBeVisible();
   await page.getByLabel("Key").fill("capacity.daily_units");
   await page.getByLabel("Value (JSON allowed)").fill("120");
+  await page.getByLabel("Unit code").fill("UNIT");
   await page.getByRole("button", { name: "Save fact" }).click();
   await expect(page.getByText("120 UNIT")).toHaveCount(1);
   await page.getByRole("link", { name: "Manage team" }).click();

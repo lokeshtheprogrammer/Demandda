@@ -792,7 +792,7 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     404,
   );
   await admin.query(
-    "UPDATE tenant_member SET role = 'OPERATOR' WHERE tenant_id = $1 AND user_id = $2",
+    "INSERT INTO tenant_member (tenant_id, user_id, role, status, joined_at) VALUES ($1, $2, 'OPERATOR', 'ACTIVE', now()) ON CONFLICT (tenant_id, user_id) DO UPDATE SET role = 'OPERATOR', status = 'ACTIVE'",
     [workspaceId, secondSession.userId],
   );
   assert.equal((await facts(secondCookie)).statusCode, 200);
@@ -801,7 +801,7 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     403,
   );
   await admin.query(
-    "UPDATE tenant_member SET role = 'ANALYST' WHERE tenant_id = $1 AND user_id = $2",
+    "UPDATE tenant_member SET role = 'ANALYST', status = 'REVOKED' WHERE tenant_id = $1 AND user_id = $2",
     [workspaceId, secondSession.userId],
   );
 

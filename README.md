@@ -28,7 +28,7 @@ pnpm db:migrate:deploy
 
 Use `pnpm db:migrate:dev` to author migrations against a disposable development database. The development admin must be able to create the database runtime group and, for migration development, a shadow database. These credentials are for migrations and disposable test fixtures only.
 
-The default Compose command starts PostgreSQL and Redis. For object-storage work, load a pinned MinIO image built from the upstream source, set `MINIO_IMAGE` and the local MinIO credentials in `.env`, then enable the profile. The profile uses a local image because upstream MinIO Community Edition switched to source-only distribution. [MinIO build documentation](https://github.com/minio/minio#source-only-distribution)
+The default Compose command starts PostgreSQL and Redis. The optional object-storage profile builds the pinned MinIO source revision declared in `infra/compose/minio/Dockerfile`, then starts it with local credentials. The profile uses a source build because upstream MinIO Community Edition switched to source-only distribution. [MinIO build documentation](https://github.com/minio/minio#source-only-distribution)
 
 ```sh
 docker compose --env-file .env -f infra/compose/compose.yaml --profile object-storage up -d

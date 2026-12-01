@@ -95,6 +95,17 @@ header {
   justify-content: space-between;
   gap: 16px;
 }
+.header-inner nav {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.header-inner nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  text-decoration: none;
+}
 .brand {
   display: inline-flex;
   align-items: center;
@@ -152,6 +163,17 @@ p {
 .button:hover {
   background: var(--primary-hover);
 }
+.button + .button {
+  margin-inline-start: 12px;
+}
+.button-secondary {
+  background: var(--surface);
+  border: 1px solid var(--border-input);
+  color: var(--primary);
+}
+.button-secondary:hover {
+  background: var(--surface-muted);
+}
 h2 {
   font-size: 24px;
   line-height: 32px;
@@ -181,6 +203,74 @@ h3 {
 .login p {
   margin-top: 8px;
 }
+.marketing-section {
+  max-width: 760px;
+  padding-block: 32px;
+}
+.marketing-page {
+  max-width: 760px;
+  padding-block: 64px;
+}
+.marketing-page > h1 {
+  font-size: 30px;
+  line-height: 38px;
+}
+.marketing-page > p,
+.marketing-page > .button,
+.marketing-page > .long-list {
+  margin-top: 20px;
+}
+.long-list {
+  display: grid;
+  gap: 20px;
+  padding-left: 20px;
+}
+.long-list h2 {
+  font-size: 18px;
+  line-height: 26px;
+}
+.long-list p {
+  margin-top: 4px;
+}
+.marketing-section > p {
+  margin-top: 12px;
+}
+.example-card {
+  margin-top: 16px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.eyebrow {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.example-card h3,
+.example-card > p:not(.eyebrow) {
+  margin-top: 8px;
+}
+.example-card dl {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin: 20px 0 0;
+}
+.example-card dl div {
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+.example-card dt {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.example-card dd {
+  margin: 4px 0 0;
+  font-weight: 600;
+}
 .login {
   margin: 64px auto;
   max-width: 420px;
@@ -203,6 +293,12 @@ h3 {
   .steps {
     grid-template-columns: 1fr;
     gap: 12px;
+  }
+  .header-inner nav:first-of-type {
+    display: none;
+  }
+  .example-card dl {
+    grid-template-columns: 1fr;
   }
   .button,
   header a {

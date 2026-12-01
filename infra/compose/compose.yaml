@@ -82,8 +82,10 @@ services:
       retries: 20
   minio:
     profiles: [object-storage]
-    image: ${MINIO_IMAGE:-demandda-minio:local}
-    pull_policy: never
+    build:
+      context: ./minio
+      dockerfile: Dockerfile
+    image: demandda-minio:local
     entrypoint:
       - /bin/sh
       - -ec
@@ -99,6 +101,12 @@ services:
       - "127.0.0.1:9001:9001"
     volumes:
       - objects:/data
+    healthcheck:
+      test:
+        [CMD, curl, --fail, --silent, http://127.0.0.1:9000/minio/health/live]
+      interval: 3s
+      timeout: 3s
+      retries: 20
 volumes:
   postgres:
   redis:

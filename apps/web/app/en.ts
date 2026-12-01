@@ -6,6 +6,7 @@ export const copy = {
   description:
     "Discover evidence-backed commercial opportunities, understand what they are worth and decide your next move.",
   how: "See how it works",
+  start: "Start discovering",
   howHeading: "How it works",
   login: "Sign in",
   steps: [

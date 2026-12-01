@@ -7,7 +7,12 @@ import "./styles.css";
 export const metadata: Metadata = {
   title: "Demandda",
   description: copy.description,
-  robots: { index: false, follow: false },
+  alternates: { canonical: "/" },
+  openGraph: {
+    title: "Demandda",
+    description: copy.description,
+    type: "website",
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

@@ -68,6 +68,7 @@ BEGIN
   SELECT s.user_id INTO identity_id FROM public.identity_session s JOIN public.user_account u ON u.id=s.user_id
     WHERE s.token_hash=session_digest AND s.expires_at > statement_timestamp() AND u.status='ACTIVE';
   IF identity_id IS NULL THEN RETURN jsonb_build_object('code','UNAUTHENTICATED'); END IF;
+  PERFORM set_config('app.workspace_user_id',identity_id::text,true);
   SELECT m.id,m.role,t.status INTO actor_id,actor_role,workspace_status FROM public.tenant_member m JOIN public.tenant t ON t.id=m.tenant_id
     WHERE m.user_id=identity_id AND m.tenant_id=workspace_id AND m.status='ACTIVE' AND t.status IN ('ACTIVE','SUSPENDED');
   IF actor_id IS NULL THEN RETURN jsonb_build_object('code','WORKSPACE_NOT_FOUND'); END IF;

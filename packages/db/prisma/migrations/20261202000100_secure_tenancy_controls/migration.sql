@@ -46,13 +46,19 @@ ALTER TABLE public.tenant_settings FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON public.tenant_invitation, public.tenant_settings FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE (status, accepted_by_user_id, accepted_at, revoked_at) ON public.tenant_invitation TO demandda_workspace_guard;
 GRANT SELECT, INSERT, UPDATE (onboarding_step, onboarding_completed_at, retention_days, notifications_json, dispatch_paused, updated_at, row_version) ON public.tenant_settings TO demandda_workspace_guard;
+GRANT UPDATE (joined_at) ON public.tenant_member TO demandda_workspace_guard;
 
 CREATE POLICY tenant_invitation_guard ON public.tenant_invitation TO demandda_workspace_guard
-  USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
+  USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid OR token_hash = nullif(current_setting('app.invitation_token_hash', true), ''))
   WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 CREATE POLICY tenant_settings_guard ON public.tenant_settings TO demandda_workspace_guard
   USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
+CREATE POLICY tenant_member_guard_ownership ON public.tenant_member FOR UPDATE TO demandda_workspace_guard
+  USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid AND nullif(current_setting('app.ownership_transfer', true), '') = '1')
+  WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid AND nullif(current_setting('app.ownership_transfer', true), '') = '1');
+CREATE POLICY audit_event_tenancy_guard ON public.audit_event FOR INSERT TO demandda_workspace_guard
+  WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid AND actor_type = 'MEMBER' AND ((action IN ('invitation.issued', 'invitation.accepted', 'invitation.revoked') AND object_type = 'tenant_invitation') OR (action = 'ownership.transferred' AND object_type = 'tenant_member')));
 
 CREATE FUNCTION public.workspace_tenant_settings(session_digest text, workspace_id uuid, change jsonb DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog
@@ -82,13 +88,15 @@ GRANT EXECUTE ON FUNCTION public.workspace_tenant_settings(text,uuid,jsonb) TO d
 
 CREATE FUNCTION public.workspace_tenant_invitations(session_digest text, workspace_id uuid, operation text, change jsonb DEFAULT NULL, audit_request_id text DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog
-SET app.workspace_user_id='' SET app.tenant_id='' AS $$
+SET app.workspace_user_id='' SET app.tenant_id='' SET app.invitation_token_hash='' AS $$
 DECLARE identity_id uuid; actor_id uuid; actor_role public.member_role; invitation_id uuid; invitation public.tenant_invitation%ROWTYPE; user_email_hmac text;
 BEGIN
  SELECT s.user_id INTO identity_id FROM public.identity_session s JOIN public.user_account u ON u.id=s.user_id WHERE s.token_hash=session_digest AND s.expires_at>statement_timestamp() AND u.status='ACTIVE';
  IF identity_id IS NULL THEN RETURN jsonb_build_object('code','UNAUTHENTICATED'); END IF;
+ PERFORM set_config('app.workspace_user_id',identity_id::text,true);
  IF operation='accept' THEN
    SELECT email_lookup_hmac INTO user_email_hmac FROM public.user_account WHERE id=identity_id AND email_lookup_hmac IS NOT NULL;
+   PERFORM set_config('app.invitation_token_hash',change->>'tokenHash',true);
    SELECT * INTO invitation FROM public.tenant_invitation WHERE token_hash=change->>'tokenHash' FOR UPDATE;
    IF NOT FOUND OR user_email_hmac IS NULL OR invitation.email_hash<>user_email_hmac OR invitation.status<>'PENDING' OR invitation.expires_at<=statement_timestamp() THEN RETURN jsonb_build_object('code','INVITATION_INVALID'); END IF;
    PERFORM set_config('app.tenant_id',invitation.tenant_id::text,true);
@@ -115,15 +123,17 @@ REVOKE EXECUTE ON FUNCTION public.workspace_tenant_invitations(text,uuid,text,js
 GRANT EXECUTE ON FUNCTION public.workspace_tenant_invitations(text,uuid,text,jsonb,text) TO demandda_identity;
 
 CREATE FUNCTION public.workspace_transfer_ownership(session_digest text, workspace_id uuid, target_member_id uuid, audit_request_id text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog SET app.tenant_id='' AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog SET app.workspace_user_id='' SET app.tenant_id='' SET app.ownership_transfer='' AS $$
 DECLARE identity_id uuid; actor_id uuid; target_role public.member_role;
 BEGIN
  SELECT s.user_id INTO identity_id FROM public.identity_session s WHERE s.token_hash=session_digest AND s.expires_at>statement_timestamp() AND s.issued_at>statement_timestamp()-interval '15 minutes';
  IF identity_id IS NULL THEN RETURN jsonb_build_object('code','RECENT_AUTH_REQUIRED'); END IF;
+ PERFORM set_config('app.workspace_user_id',identity_id::text,true);
  SELECT m.id INTO actor_id FROM public.tenant_member m WHERE m.tenant_id=workspace_id AND m.user_id=identity_id AND m.role='OWNER' AND m.status='ACTIVE';
  IF actor_id IS NULL THEN RETURN jsonb_build_object('code','OWNERSHIP_FORBIDDEN'); END IF; PERFORM set_config('app.tenant_id',workspace_id::text,true); PERFORM 1 FROM public.tenant WHERE id=workspace_id AND status='ACTIVE' FOR UPDATE;
  SELECT role INTO target_role FROM public.tenant_member WHERE id=target_member_id AND tenant_id=workspace_id AND status='ACTIVE' FOR UPDATE;
  IF NOT FOUND OR target_role='OWNER' THEN RETURN jsonb_build_object('code','TARGET_MEMBER_INVALID'); END IF;
+ PERFORM set_config('app.ownership_transfer','1',true);
  UPDATE public.tenant_member SET role=CASE WHEN id=actor_id THEN 'ADMIN'::public.member_role WHEN id=target_member_id THEN 'OWNER'::public.member_role ELSE role END,updated_at=statement_timestamp(),row_version=row_version+1 WHERE tenant_id=workspace_id AND id IN(actor_id,target_member_id);
  SET CONSTRAINTS public.membership_requires_active_owner IMMEDIATE; SET CONSTRAINTS public.membership_requires_active_owner DEFERRED;
  INSERT INTO public.audit_event(tenant_id,actor_type,actor_id,action,object_type,object_id,request_id) VALUES(workspace_id,'MEMBER',actor_id,'ownership.transferred','tenant_member',target_member_id,audit_request_id);

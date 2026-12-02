@@ -10,22 +10,53 @@ export type TeamMember = {
   isYou: boolean;
   manageable: boolean;
 };
+type Invitation = {
+  id: string;
+  role: string;
+  status: string;
+  expiresAt: string;
+};
 
 export function TeamPanel({
   workspaceId,
   members,
   csrf,
   owner,
+  canManage,
+  invitations = [],
 }: {
   workspaceId: string;
   members: TeamMember[];
   csrf: string;
   owner: boolean;
+  canManage: boolean;
+  invitations?: Invitation[];
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  async function mutate(path: string, body: unknown) {
+    setPending(true);
+    setError("");
+    try {
+      const r = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) {
+        setError("Request failed. Check access and try again.");
+        return;
+      }
+      setNotice("Saved.");
+      router.refresh();
+    } catch {
+      setError("Request failed. Check your connection.");
+    } finally {
+      setPending(false);
+    }
+  }
   const roles = owner
     ? ["ADMIN", "REVIEWER", "OPERATOR", "ANALYST"]
     : ["REVIEWER", "OPERATOR", "ANALYST"];
@@ -74,6 +105,64 @@ export function TeamPanel({
 
   return (
     <section aria-label="Active members">
+      {canManage && (
+        <>
+          <h2>Invite a member</h2>
+          <form
+            className="profile-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const d = new FormData(e.currentTarget);
+              void mutate(`/api/v1/workspaces/${workspaceId}/invitations`, {
+                email: String(d.get("email")),
+                role: String(d.get("role")),
+              });
+            }}
+          >
+            <label>
+              Email
+              <input name="email" type="email" required />
+            </label>
+            <label>
+              Role
+              <select name="role">
+                <option>ADMIN</option>
+                <option>REVIEWER</option>
+                <option>OPERATOR</option>
+                <option>ANALYST</option>
+              </select>
+            </label>
+            <button className="button" disabled={pending}>
+              Issue invitation
+            </button>
+          </form>
+          <h2>Invitations</h2>
+          <ul className="workspace-list">
+            {invitations.map((i) => (
+              <li key={i.id}>
+                <p>
+                  {i.role} · {i.status} · expires{" "}
+                  {new Date(i.expiresAt).toLocaleDateString()}
+                </p>
+                {i.status === "PENDING" && (
+                  <button
+                    className="team-remove"
+                    disabled={pending}
+                    onClick={() =>
+                      void mutate(
+                        `/api/v1/workspaces/${workspaceId}/invitations/${i.id}/revoke`,
+                        {},
+                      )
+                    }
+                  >
+                    Revoke
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {members.length === 0 && <p>No active members to show.</p>}
       <ul className="workspace-list">
         {members.map((member) => {
@@ -126,6 +215,31 @@ export function TeamPanel({
         })}
       </ul>
       {notice && <p role="status">{notice}</p>}
+      {owner && (
+        <>
+          <h2>Transfer ownership</h2>
+          <p>
+            Recent sign-in is required. Your role will become administrator.
+          </p>
+          {members
+            .filter((m) => !m.isYou && m.role !== "OWNER")
+            .map((m) => (
+              <button
+                className="team-remove"
+                key={m.id}
+                disabled={pending}
+                onClick={() =>
+                  void mutate(
+                    `/api/v1/workspaces/${workspaceId}/ownership-transfer`,
+                    { memberId: m.id },
+                  )
+                }
+              >
+                Transfer to {m.id.slice(0, 8)}
+              </button>
+            ))}
+        </>
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
   );

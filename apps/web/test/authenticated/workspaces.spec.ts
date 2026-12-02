@@ -169,6 +169,11 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await page.getByRole("button", { name: "Save fact" }).click();
   await expect(page.getByText("120 UNIT")).toHaveCount(1);
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
+  await page.getByRole("link", { name: "Workspace settings" }).click();
+  await page.getByLabel("Retention days").fill("90");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByRole("status")).toHaveText("Settings saved.");
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page.getByRole("link", { name: "Manage team" }).click();
   await expect(
     page.getByRole("heading", { name: "Team", exact: true }),
@@ -176,6 +181,11 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await expect(
     page.getByRole("heading", { name: "You", exact: true }),
   ).toBeVisible();
+  await page.getByLabel("Email").fill("invitee@example.invalid");
+  await page.getByRole("button", { name: "Issue invitation" }).click();
+  await expect(page.getByText(/ADMIN · PENDING/)).toBeVisible();
+  await page.getByRole("button", { name: "Revoke" }).first().click();
+  await expect(page.getByText(/ADMIN · REVOKED/)).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);

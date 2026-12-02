@@ -28,6 +28,7 @@ export default defineConfig({
         OIDC_ISSUER: "http://127.0.0.1:4210",
         OIDC_CLIENT_ID: "browser-fixture",
         OIDC_CLIENT_SECRET: "browser-fixture-only",
+        EMAIL_LOOKUP_HMAC_SECRET: "browser-fixture-email-lookup-secret",
         AUTH_DATABASE_URL: databaseUrl,
       },
     },

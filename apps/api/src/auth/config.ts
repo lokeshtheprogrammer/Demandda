@@ -3,6 +3,7 @@ export type AuthConfig = {
   appOrigin: string;
   clientId: string;
   clientSecret: string;
+  emailLookupHmacSecret: string;
   databaseUrl: string;
   allowInsecureLocalIssuer: boolean;
 };
@@ -12,6 +13,7 @@ export function readAuthConfig(env: NodeJS.ProcessEnv): AuthConfig | null {
     OIDC_ISSUER,
     OIDC_CLIENT_ID,
     OIDC_CLIENT_SECRET,
+    EMAIL_LOOKUP_HMAC_SECRET,
     AUTH_DATABASE_URL,
     APP_ORIGIN,
   } = env;
@@ -20,6 +22,7 @@ export function readAuthConfig(env: NodeJS.ProcessEnv): AuthConfig | null {
       OIDC_ISSUER,
       OIDC_CLIENT_ID,
       OIDC_CLIENT_SECRET,
+      EMAIL_LOOKUP_HMAC_SECRET,
       AUTH_DATABASE_URL,
       APP_ORIGIN,
     ].some(Boolean)
@@ -29,11 +32,12 @@ export function readAuthConfig(env: NodeJS.ProcessEnv): AuthConfig | null {
     !OIDC_ISSUER ||
     !OIDC_CLIENT_ID ||
     !OIDC_CLIENT_SECRET ||
+    !EMAIL_LOOKUP_HMAC_SECRET ||
     !AUTH_DATABASE_URL ||
     !APP_ORIGIN
   ) {
     throw new Error(
-      "OIDC requires OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, AUTH_DATABASE_URL and APP_ORIGIN",
+      "OIDC requires OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, EMAIL_LOOKUP_HMAC_SECRET, AUTH_DATABASE_URL and APP_ORIGIN",
     );
   }
 
@@ -79,6 +83,7 @@ export function readAuthConfig(env: NodeJS.ProcessEnv): AuthConfig | null {
     appOrigin: app.origin,
     clientId: OIDC_CLIENT_ID,
     clientSecret: OIDC_CLIENT_SECRET,
+    emailLookupHmacSecret: EMAIL_LOOKUP_HMAC_SECRET,
     databaseUrl: AUTH_DATABASE_URL,
     allowInsecureLocalIssuer,
   };

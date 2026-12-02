@@ -69,6 +69,8 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
       iat: now,
       exp: now + 60,
       nonce: nextGrant.nonce,
+      email: "fixture@example.invalid",
+      email_verified: true,
       ...nextGrant.claims,
     };
     const unsigned =
@@ -95,6 +97,7 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     OIDC_ISSUER: issuer,
     OIDC_CLIENT_ID: "test-client",
     OIDC_CLIENT_SECRET: "test-secret",
+    EMAIL_LOOKUP_HMAC_SECRET: "test-email-lookup-secret",
     AUTH_DATABASE_URL: authUrl,
     OIDC_ALLOW_LOCAL_HTTP: "true",
   });
@@ -233,7 +236,10 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   );
 
   const second = await begin();
-  nextGrant.claims = { sub: "fixture-second-user" };
+  nextGrant.claims = {
+    sub: "fixture-second-user",
+    email: "second@example.invalid",
+  };
   const secondLogin = await callback(second);
   const secondCookie = secondLogin.headers["set-cookie"]
     .find((value) => value.startsWith("__Host-growth_session="))
@@ -735,6 +741,184 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   );
   assert.equal(archived.rows[0].is_active, false);
   assert.ok(archived.rows[0].archived_at);
+
+  const settingsUrl = workspaces + "/" + workspaceId + "/settings";
+  assert.equal(
+    (await app.inject({ url: settingsUrl, headers: { cookie: rotatedCookie } }))
+      .statusCode,
+    200,
+  );
+  const settingsPatch = await app.inject({
+    method: "PATCH",
+    url: settingsUrl,
+    headers: {
+      cookie: rotatedCookie,
+      origin,
+      "x-csrf-token": signedIn.csrfToken,
+    },
+    payload: {
+      onboardingStep: 3,
+      retentionDays: 90,
+      notifications: { security: true },
+      dispatchPaused: true,
+    },
+  });
+  assert.equal(settingsPatch.statusCode, 200, settingsPatch.payload);
+  assert.equal(settingsPatch.json().data.dispatchPaused, true);
+
+  const invitationsUrl = workspaces + "/" + workspaceId + "/invitations";
+  const wrongInvite = await app.inject({
+    method: "POST",
+    url: invitationsUrl,
+    headers: {
+      cookie: rotatedCookie,
+      origin,
+      "x-csrf-token": signedIn.csrfToken,
+    },
+    payload: { email: "wrong@example.invalid", role: "OPERATOR" },
+  });
+  assert.equal(wrongInvite.statusCode, 201);
+  const wrongToken = wrongInvite.json().data.token;
+  const wrongId = wrongInvite.json().data.id;
+  assert.equal(
+    (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/invitations/accept",
+        headers: {
+          cookie: secondCookie,
+          origin,
+          "x-csrf-token": secondSession.csrfToken,
+        },
+        payload: { token: wrongToken },
+      })
+    ).statusCode,
+    422,
+  );
+  assert.equal(
+    (
+      await app.inject({
+        method: "POST",
+        url: `${invitationsUrl}/${wrongId}/revoke`,
+        headers: {
+          cookie: rotatedCookie,
+          origin,
+          "x-csrf-token": signedIn.csrfToken,
+        },
+        payload: {},
+      })
+    ).statusCode,
+    200,
+  );
+  const goodInvite = await app.inject({
+    method: "POST",
+    url: invitationsUrl,
+    headers: {
+      cookie: rotatedCookie,
+      origin,
+      "x-csrf-token": signedIn.csrfToken,
+    },
+    payload: { email: "second@example.invalid", role: "OPERATOR" },
+  });
+  assert.equal(goodInvite.statusCode, 201);
+  assert.equal(
+    (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/invitations/accept",
+        headers: {
+          cookie: secondCookie,
+          origin,
+          "x-csrf-token": secondSession.csrfToken,
+        },
+        payload: { token: goodInvite.json().data.token },
+      })
+    ).statusCode,
+    200,
+  );
+  assert.equal(
+    (
+      await app.inject({
+        method: "PATCH",
+        url: settingsUrl,
+        headers: {
+          cookie: secondCookie,
+          origin,
+          "x-csrf-token": secondSession.csrfToken,
+        },
+        payload: { dispatchPaused: false },
+      })
+    ).statusCode,
+    403,
+  );
+
+  const memberIds = await admin.query(
+    "SELECT id, user_id FROM tenant_member WHERE tenant_id = $1",
+    [workspaceId],
+  );
+  const ownerMemberId = memberIds.rows.find(
+    (row) => row.user_id === signedIn.userId,
+  ).id;
+  const secondMemberId = memberIds.rows.find(
+    (row) => row.user_id === secondSession.userId,
+  ).id;
+  await admin.query(
+    "UPDATE identity_session SET issued_at = now() - interval '20 minutes' WHERE user_id = $1",
+    [signedIn.userId],
+  );
+  assert.equal(
+    (
+      await app.inject({
+        method: "POST",
+        url: workspaces + "/" + workspaceId + "/ownership-transfer",
+        headers: {
+          cookie: rotatedCookie,
+          origin,
+          "x-csrf-token": signedIn.csrfToken,
+        },
+        payload: { memberId: secondMemberId },
+      })
+    ).statusCode,
+    403,
+  );
+  await admin.query(
+    "UPDATE identity_session SET issued_at = now() WHERE user_id = $1",
+    [signedIn.userId],
+  );
+  assert.equal(
+    (
+      await app.inject({
+        method: "POST",
+        url: workspaces + "/" + workspaceId + "/ownership-transfer",
+        headers: {
+          cookie: rotatedCookie,
+          origin,
+          "x-csrf-token": signedIn.csrfToken,
+        },
+        payload: { memberId: secondMemberId },
+      })
+    ).statusCode,
+    200,
+  );
+  assert.equal(
+    (
+      await app.inject({
+        method: "POST",
+        url: workspaces + "/" + workspaceId + "/ownership-transfer",
+        headers: {
+          cookie: secondCookie,
+          origin,
+          "x-csrf-token": secondSession.csrfToken,
+        },
+        payload: { memberId: ownerMemberId },
+      })
+    ).statusCode,
+    200,
+  );
+  await admin.query(
+    "UPDATE tenant_member SET role = 'ANALYST', status = 'REVOKED' WHERE tenant_id = $1 AND user_id = $2",
+    [workspaceId, secondSession.userId],
+  );
 
   const facts = (cookie, csrf, payload) =>
     app.inject({

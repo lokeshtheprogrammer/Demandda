@@ -10,10 +10,11 @@ export default async function TeamPage({
 }) {
   const { id } = await params;
   const base = "/api/v1/workspaces/" + encodeURIComponent(id);
-  const [workspaceResponse, team, session] = await Promise.all([
+  const [workspaceResponse, team, session, inviteResponse] = await Promise.all([
     accountApi(base),
     accountApi(base + "/members"),
     accountApi("/api/v1/auth/session"),
+    accountApi(base + "/invitations"),
   ]);
   if (workspaceResponse?.status === 404 || team?.status === 404) notFound();
   const available = workspaceResponse?.ok && team?.ok && session?.ok;
@@ -31,6 +32,21 @@ export default async function TeamPage({
           key={id}
           workspaceId={id}
           owner={workspace.role === "OWNER"}
+          canManage={["OWNER", "ADMIN"].includes(workspace.role)}
+          invitations={
+            inviteResponse?.ok
+              ? (
+                  (await inviteResponse.json()) as {
+                    data: {
+                      id: string;
+                      role: string;
+                      status: string;
+                      expiresAt: string;
+                    }[];
+                  }
+                ).data
+              : []
+          }
           members={((await team.json()) as { data: TeamMember[] }).data}
           csrf={((await session.json()) as { csrfToken: string }).csrfToken}
         />

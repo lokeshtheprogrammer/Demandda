@@ -1,9 +1,11 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { Pool } from "pg";
 
 export const token = () => randomBytes(32).toString("base64url");
 export const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
+export const emailLookupHmac = (secret: string, email: string) =>
+  createHmac("sha256", secret).update(email.trim().toLowerCase()).digest("hex");
 export const sessionSeconds = 8 * 60 * 60;
 export const attemptSeconds = 5 * 60;
 
@@ -56,13 +58,18 @@ export class IdentityStore {
     return result.rows[0];
   }
 
-  async issue(issuer: string, subject: string, prior: string | undefined) {
+  async issue(
+    issuer: string,
+    subject: string,
+    emailLookup: string,
+    prior: string | undefined,
+  ) {
     const connection = await this.pool.connect();
     try {
       await connection.query("BEGIN");
       await connection.query(
-        "INSERT INTO user_account (oidc_issuer, oidc_subject) VALUES ($1, $2) ON CONFLICT (oidc_issuer, oidc_subject) DO NOTHING",
-        [issuer, subject],
+        "INSERT INTO user_account (oidc_issuer, oidc_subject, email_lookup_hmac) VALUES ($1, $2, $3) ON CONFLICT (oidc_issuer, oidc_subject) DO UPDATE SET email_lookup_hmac = EXCLUDED.email_lookup_hmac, updated_at = statement_timestamp()",
+        [issuer, subject, emailLookup],
       );
       const user = await connection.query<{ id: string }>(
         "SELECT id FROM user_account WHERE oidc_issuer = $1 AND oidc_subject = $2 AND status = 'ACTIVE'",

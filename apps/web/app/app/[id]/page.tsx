@@ -5,6 +5,7 @@ import {
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { accountApi, type Workspace } from "../account-api";
+import { WorkspaceSwitcher } from "../workspace-switcher";
 
 export default async function WorkspaceHome({
   params,
@@ -30,30 +31,39 @@ export default async function WorkspaceHome({
     );
   }
   const { data: workspace } = (await response.json()) as { data: Workspace };
-  const [profileResponse, sessionResponse] = await Promise.all([
-    accountApi(
-      "/api/v1/workspaces/" + encodeURIComponent(id) + "/twin/profile",
-    ),
-    accountApi("/api/v1/auth/session"),
-  ]);
+  const [profileResponse, sessionResponse, workspacesResponse] =
+    await Promise.all([
+      accountApi(
+        "/api/v1/workspaces/" + encodeURIComponent(id) + "/twin/profile",
+      ),
+      accountApi("/api/v1/auth/session"),
+      accountApi("/api/v1/workspaces"),
+    ]);
   const profile = profileResponse?.ok
     ? ((await profileResponse.json()) as { data: BusinessProfile | null }).data
     : null;
   const csrf = sessionResponse?.ok
     ? ((await sessionResponse.json()) as { csrfToken: string }).csrfToken
     : "";
+  const workspaces = workspacesResponse?.ok
+    ? ((await workspacesResponse.json()) as { data: Workspace[] }).data
+    : [];
   return (
     <main id="main" className="workspace-main">
       <nav aria-label="Breadcrumb">
         <Link href="/app">Workspaces</Link>
       </nav>
       <h1>{workspace.name}</h1>
+      <WorkspaceSwitcher current={id} workspaces={workspaces} />
       <p>Your role is {workspace.role.toLocaleLowerCase("en")}.</p>
       <p>
         <Link href={`/app/${id}/offerings`}>View offerings</Link>
       </p>
       <p>
         <Link href={`/app/${id}/facts`}>View business facts</Link>
+      </p>
+      <p>
+        <Link href={`/app/${id}/settings`}>Workspace settings</Link>
       </p>
       {["OWNER", "ADMIN"].includes(workspace.role) && (
         <Link href={`/app/${id}/team`}>Manage team</Link>

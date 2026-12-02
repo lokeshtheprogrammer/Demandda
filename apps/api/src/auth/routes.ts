@@ -12,9 +12,12 @@ import {
   validCsrf,
 } from "./session-cookie.js";
 import { registerWorkspaces } from "./workspace-routes.js";
+import { registerSettings } from "./settings-routes.js";
+import { registerInvitations } from "./invitation-routes.js";
 import type { AuthConfig } from "./config.js";
 import {
   attemptSeconds,
+  emailLookupHmac,
   IdentityStore,
   sessionSeconds,
   token,
@@ -38,6 +41,8 @@ export function registerAuth(
   registerOfferings(adapter, store, config?.appOrigin);
   registerCapacity(adapter, store, config?.appOrigin);
   registerFacts(adapter, store, config?.appOrigin);
+  registerSettings(adapter, store, config?.appOrigin);
+  registerInvitations(adapter, store, config?.appOrigin);
   let provider: Promise<oidc.Configuration> | undefined;
   const discover = () =>
     (provider ??= oidc
@@ -96,7 +101,7 @@ export function registerAuth(
       };
       const location = oidc.buildAuthorizationUrl(client, {
         response_type: "code",
-        scope: "openid",
+        scope: "openid email",
         redirect_uri: config.appOrigin + prefix + "/callback",
         code_challenge: await oidc.calculatePKCECodeChallenge(attempt.verifier),
         code_challenge_method: "S256",
@@ -153,12 +158,16 @@ export function registerAuth(
         !claims ||
         typeof claims.sub !== "string" ||
         !claims.sub ||
-        claims.sub.length > 255
+        claims.sub.length > 255 ||
+        typeof claims.email !== "string" ||
+        !claims.email.trim() ||
+        claims.email_verified !== true
       )
         return fail();
       const session = await store.issue(
         claims.iss,
         claims.sub,
+        emailLookupHmac(config.emailLookupHmacSecret, claims.email),
         readCookie(request.headers.cookie, sessionCookie),
       );
       if (!session) return fail();

@@ -38,6 +38,7 @@ test("invalid identity configuration fails closed without exposing credentials",
     OIDC_ISSUER: "https://fixture.example.invalid",
     OIDC_CLIENT_ID: "fixture",
     OIDC_CLIENT_SECRET: "fixture-only",
+    EMAIL_LOOKUP_HMAC_SECRET: "fixture-email-lookup-secret",
     APP_ORIGIN: "https://app.example.invalid",
     AUTH_DATABASE_URL: "postgresql://identity:fixture@127.0.0.1/db",
   };

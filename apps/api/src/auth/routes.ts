@@ -142,7 +142,15 @@ export function registerAuth(
           .send({ code: "SIGN_IN_RATE_LIMITED" });
       }
       const attempt = await store.consume(binding, states[0]);
-      if (!attempt) return fail();
+      if (!attempt) {
+        console.error(
+          JSON.stringify({
+            event: "oidc_callback_guard_failed",
+            guard: "attempt",
+          }),
+        );
+        return fail();
+      }
       const response = await oidc.authorizationCodeGrant(
         await discover(),
         callback,
@@ -162,25 +170,40 @@ export function registerAuth(
         typeof claims.email !== "string" ||
         !claims.email.trim() ||
         claims.email_verified !== true
-      )
+      ) {
+        console.error(
+          JSON.stringify({
+            event: "oidc_callback_guard_failed",
+            guard: "claims",
+          }),
+        );
         return fail();
+      }
       const session = await store.issue(
         claims.iss,
         claims.sub,
         emailLookupHmac(config.emailLookupHmacSecret, claims.email),
         readCookie(request.headers.cookie, sessionCookie),
       );
-      if (!session) return fail();
+      if (!session) {
+        console.error(
+          JSON.stringify({
+            event: "oidc_callback_guard_failed",
+            guard: "session",
+          }),
+        );
+        return fail();
+      }
       return reply
         .header("Set-Cookie", cookie(sessionCookie, session, sessionSeconds))
         .redirect(config.appOrigin + "/app");
     } catch (error) {
-      request.log.error(
-        {
+      console.error(
+        JSON.stringify({
+          event: "oidc_callback_failed",
           code: (error as { code?: string })?.code,
           message: error instanceof Error ? error.message : String(error),
-        },
-        "OIDC callback failed",
+        }),
       );
       return fail();
     }

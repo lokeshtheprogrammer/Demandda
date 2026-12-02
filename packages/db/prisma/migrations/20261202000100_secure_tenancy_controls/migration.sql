@@ -2,6 +2,7 @@ BEGIN;
 
 CREATE TYPE public.invitation_status AS ENUM ('PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED');
 ALTER TABLE public.user_account ADD COLUMN email_lookup_hmac char(64);
+GRANT UPDATE (email_lookup_hmac, updated_at) ON public.user_account TO demandda_identity;
 ALTER TABLE public.identity_session ADD COLUMN issued_at timestamptz NOT NULL DEFAULT statement_timestamp();
 
 CREATE TABLE public.tenant_invitation (

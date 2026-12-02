@@ -1,5 +1,9 @@
 # Demandda test report
 
+## Business facts and domain safety contracts
+
+Hosted Foundation checks passed on main commit `73499b462abb011fa0b37b1d93adc7152b7e4475`. The run executed `pnpm format:check`, `pnpm lint`, `pnpm db:validate`, `pnpm db:generate`, `pnpm db:migrate:deploy`, `pnpm test:security`, Prisma schema drift detection, `pnpm typecheck`, `pnpm test`, `pnpm build`, the public E2E suite, and the authenticated browser journey. The Compose smoke job also passed. This verifies the Business Facts record/supersede API/UI path, its tenant-boundary assertions, and the packages/domain matching, bounded-run, SHA-256 engagement-envelope, and bigint economics tests. [CI run](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46839674886)
+
 ## Stage S0 and initial S1
 
 Executed on Windows using Node.js 24.22.3, pnpm 11.25.0 and a disposable native PostgreSQL 16.16 cluster.

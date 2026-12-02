@@ -68,7 +68,11 @@ export class IdentityStore {
     try {
       await connection.query("BEGIN");
       await connection.query(
-        "INSERT INTO user_account (oidc_issuer, oidc_subject, email_lookup_hmac) VALUES ($1, $2, $3) ON CONFLICT (oidc_issuer, oidc_subject) DO UPDATE SET email_lookup_hmac = EXCLUDED.email_lookup_hmac, updated_at = statement_timestamp()",
+        "INSERT INTO user_account (oidc_issuer, oidc_subject) VALUES ($1, $2) ON CONFLICT (oidc_issuer, oidc_subject) DO NOTHING",
+        [issuer, subject],
+      );
+      await connection.query(
+        "UPDATE user_account SET email_lookup_hmac = $3, updated_at = statement_timestamp() WHERE oidc_issuer = $1 AND oidc_subject = $2",
         [issuer, subject, emailLookup],
       );
       const user = await connection.query<{ id: string }>(

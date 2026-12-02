@@ -174,7 +174,14 @@ export function registerAuth(
       return reply
         .header("Set-Cookie", cookie(sessionCookie, session, sessionSeconds))
         .redirect(config.appOrigin + "/app");
-    } catch {
+    } catch (error) {
+      request.log.error(
+        {
+          code: (error as { code?: string })?.code,
+          message: error instanceof Error ? error.message : String(error),
+        },
+        "OIDC callback failed",
+      );
       return fail();
     }
   });

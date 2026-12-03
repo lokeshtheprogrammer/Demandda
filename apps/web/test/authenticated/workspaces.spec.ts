@@ -169,6 +169,22 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await page.getByRole("button", { name: "Save fact" }).click();
   await expect(page.getByText("120 UNIT")).toHaveCount(1);
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
+  await page.getByRole("link", { name: "View business economics" }).click();
+  await page.getByLabel("Currency").fill("INR");
+  await page.getByLabel("Unit cost in micro-units").fill("1500000");
+  await page.getByLabel("Valid from").fill("2031-01-01T00:00");
+  await page.getByLabel("Valid until").fill("2031-02-01T00:00");
+  await page.getByRole("button", { name: "Save economics" }).click();
+  await expect(page.getByText("Unit cost: 1.500000")).toBeVisible();
+  await expect(page.getByText(/economics\.recorded/)).toBeVisible();
+  await page.getByLabel("Currency").fill("INR");
+  await page.getByLabel("Unit cost in micro-units").fill("1");
+  await page.getByLabel("Valid from").fill("2031-01-15T00:00");
+  await page.getByRole("button", { name: "Save economics" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "overlaps" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page.getByRole("link", { name: "Workspace settings" }).click();
   await page.getByLabel("Retention days").fill("90");
   await page.getByRole("button", { name: "Save settings" }).click();

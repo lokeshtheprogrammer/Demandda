@@ -100,6 +100,8 @@ model Tenant {
   capacityWindows OperationalCapacity[]
   capacityLinks   OfferingCapacityLink[]
   facts           BusinessFact[]
+  economics       BusinessEconomics[]
+  economicsSnapshots BusinessStateSnapshot[]
 
   @@map("tenant")
 }
@@ -158,6 +160,41 @@ model BusinessFact {
   @@unique([tenantId, id])
   @@index([tenantId, factKey, supersededAt])
   @@map("business_fact")
+}
+
+model BusinessEconomics {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  currency        String    @db.Char(3)
+  unitCostMicro   BigInt?   @map("unit_cost_micro")
+  fixedCostMicro  BigInt?   @map("fixed_cost_micro")
+  targetMarginBps Int?      @map("target_margin_bps")
+  validFrom       DateTime  @map("valid_from") @db.Timestamptz
+  validUntil      DateTime? @map("valid_until") @db.Timestamptz
+  supersededAt    DateTime? @map("superseded_at") @db.Timestamptz
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  snapshots       BusinessStateSnapshot[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, validFrom, supersededAt])
+  @@map("business_economics")
+}
+
+model BusinessStateSnapshot {
+  id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String            @map("tenant_id") @db.Uuid
+  economicsId  String            @map("economics_id") @db.Uuid
+  reason       String            @db.VarChar(64)
+  snapshotHash String            @map("snapshot_hash") @db.Char(64)
+  payload      Json
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  tenant       Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  economics    BusinessEconomics @relation(fields: [tenantId, economicsId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, createdAt])
+  @@map("business_state_snapshot")
 }
 
 model TenantMember {

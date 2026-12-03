@@ -1,4 +1,5 @@
 import { registerCapacity } from "./capacity-routes.js";
+import { registerEconomics } from "./economics-routes.js";
 import { registerFacts } from "./fact-routes.js";
 import { registerOfferings } from "./offering-routes.js";
 import { registerTeam } from "./team-routes.js";
@@ -41,6 +42,7 @@ export function registerAuth(
   registerOfferings(adapter, store, config?.appOrigin);
   registerCapacity(adapter, store, config?.appOrigin);
   registerFacts(adapter, store, config?.appOrigin);
+  registerEconomics(adapter, store, config?.appOrigin);
   registerSettings(adapter, store, config?.appOrigin);
   registerInvitations(
     adapter,

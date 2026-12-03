@@ -1041,6 +1041,85 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     [workspaceId, secondSession.userId],
   );
 
+  const economics = (cookie, csrf, payload, suffix = "") =>
+    app.inject({
+      method: payload ? "POST" : "GET",
+      url: workspaces + "/" + workspaceId + "/economics" + suffix,
+      headers: payload ? { cookie, origin, "x-csrf-token": csrf } : { cookie },
+      payload,
+    });
+  const economicsBody = {
+    currency: "INR",
+    unitCostMicro: "1500000",
+    fixedCostMicro: null,
+    targetMarginBps: 2500,
+    validFrom: "2031-01-01T00:00:00.000Z",
+    validUntil: "2031-02-01T00:00:00.000Z",
+  };
+  assert.equal(
+    (
+      await app.inject({
+        method: "GET",
+        url: workspaces + "/" + workspaceId + "/economics",
+      })
+    ).statusCode,
+    401,
+  );
+  assert.deepEqual((await economics(rotatedCookie)).json(), { data: [] });
+  assert.equal(
+    (await economics(rotatedCookie, "wrong-csrf", economicsBody)).statusCode,
+    403,
+  );
+  assert.equal(
+    (
+      await economics(rotatedCookie, signedIn.csrfToken, {
+        ...economicsBody,
+        unitCostMicro: "1.5",
+      })
+    ).statusCode,
+    422,
+  );
+  const recorded = await economics(
+    rotatedCookie,
+    signedIn.csrfToken,
+    economicsBody,
+  );
+  assert.equal(recorded.statusCode, 201);
+  assert.match(recorded.json().data.snapshotHash, /^[0-9a-f]{64}$/);
+  assert.equal(
+    (
+      await economics(rotatedCookie, signedIn.csrfToken, {
+        ...economicsBody,
+        validFrom: "2031-01-15T00:00:00.000Z",
+      })
+    ).json().code,
+    "ECONOMICS_OVERLAP",
+  );
+  const listed = (await economics(rotatedCookie)).json().data;
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].unitCostMicro, "1500000");
+  const snapshots = (
+    await economics(rotatedCookie, undefined, undefined, "/snapshots")
+  ).json();
+  assert.equal(snapshots.data.length, 1);
+  assert.equal(snapshots.data[0].economicsId, listed[0].id);
+  const economicsAudit = await admin.query(
+    "SELECT action, count(*)::int AS count FROM audit_event WHERE tenant_id=$1 AND (action LIKE 'business_economics.%' OR action LIKE 'business_state_snapshot.%') GROUP BY action",
+    [workspaceId],
+  );
+  assert.deepEqual(
+    economicsAudit.rows.sort((a, b) => a.action.localeCompare(b.action)),
+    [
+      { action: "business_economics.recorded", count: 1 },
+      { action: "business_state_snapshot.captured", count: 1 },
+    ],
+  );
+  assert.equal(
+    (await economics(secondCookie, secondSession.csrfToken, economicsBody))
+      .statusCode,
+    404,
+  );
+
   await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [
     workspaceId,
   ]);

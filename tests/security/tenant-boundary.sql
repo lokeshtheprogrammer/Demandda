@@ -197,4 +197,98 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT business_fact_check;
 
+SAVEPOINT business_economics_check;
+RESET ROLE;
+INSERT INTO identity_session (token_hash, user_id, expires_at)
+VALUES ('synthetic-economics-session', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    first_id uuid;
+    third_id uuid;
+BEGIN
+    res := public.workspace_business_economics(
+        'synthetic-economics-session',
+        '20000000-0000-4000-8000-000000000001',
+        'record',
+        jsonb_build_object('currency', 'INR', 'unitCostMicro', '1500000', 'fixedCostMicro', '250000000', 'targetMarginBps', 2500, 'validFrom', '2027-01-01T00:00:00Z', 'validUntil', '2027-02-01T00:00:00Z'),
+        'economics-req-1'
+    );
+    first_id := (res->'data'->>'id')::uuid;
+    IF first_id IS NULL OR res->'data'->>'snapshotHash' !~ '^[0-9a-f]{64}$' THEN
+        RAISE EXCEPTION 'Expected economics id and snapshot hash on record, got %', res;
+    END IF;
+
+    res := public.workspace_business_economics(
+        'synthetic-economics-session', '20000000-0000-4000-8000-000000000001', 'record',
+        jsonb_build_object('currency', 'INR', 'unitCostMicro', '1', 'validFrom', '2027-01-15T00:00:00Z'),
+        'economics-req-2');
+    IF res->>'code' <> 'ECONOMICS_OVERLAP' THEN
+        RAISE EXCEPTION 'Overlapping economics was accepted: %', res;
+    END IF;
+
+    res := public.workspace_business_economics(
+        'synthetic-economics-session', '20000000-0000-4000-8000-000000000001', 'record',
+        jsonb_build_object('currency', 'INR', 'unitCostMicro', '1.5', 'validFrom', '2027-03-01T00:00:00Z'),
+        'economics-req-3');
+    IF res->>'code' <> 'INVALID_ECONOMICS' THEN
+        RAISE EXCEPTION 'Fractional micro-unit money was accepted: %', res;
+    END IF;
+
+    res := public.workspace_business_economics(
+        'synthetic-economics-session', '20000000-0000-4000-8000-000000000001', 'record',
+        jsonb_build_object('currency', 'INR', 'targetMarginBps', 10001, 'validFrom', '2027-03-01T00:00:00Z'),
+        'economics-req-4');
+    IF res->>'code' <> 'INVALID_ECONOMICS' THEN
+        RAISE EXCEPTION 'Out-of-range basis points were accepted: %', res;
+    END IF;
+
+    res := public.workspace_business_economics(
+        'synthetic-economics-session', '20000000-0000-4000-8000-000000000001', 'record',
+        jsonb_build_object('currency', 'INR', 'validFrom', '2027-03-01T00:00:00Z'),
+        NULL);
+    IF res->>'code' <> 'INVALID_ECONOMICS' THEN
+        RAISE EXCEPTION 'Record without an audit request id was accepted: %', res;
+    END IF;
+
+    res := public.workspace_business_economics(
+        'synthetic-economics-session', '20000000-0000-4000-8000-000000000001', 'record',
+        jsonb_build_object('currency', 'INR', 'unitCostMicro', '1600000', 'validFrom', '2027-01-15T00:00:00Z', 'validUntil', '2027-03-01T00:00:00Z', 'supersedesId', first_id),
+        'economics-req-5');
+    third_id := (res->'data'->>'id')::uuid;
+    IF third_id IS NULL OR third_id = first_id THEN
+        RAISE EXCEPTION 'Expected superseding economics id, got %', res;
+    END IF;
+
+    res := public.workspace_business_economics('synthetic-economics-session', '20000000-0000-4000-8000-000000000001', 'list');
+    IF jsonb_array_length(res->'data') <> 1 OR (res->'data'->0->>'id')::uuid <> third_id THEN
+        RAISE EXCEPTION 'Expected only active economics for tenant A, got %', res;
+    END IF;
+
+    res := public.workspace_business_economics('synthetic-economics-session', '20000000-0000-4000-8000-000000000002', 'list');
+    IF jsonb_array_length(res->'data') <> 0 THEN
+        RAISE EXCEPTION 'Tenant B exposed tenant A economics: %', res;
+    END IF;
+
+    res := public.workspace_business_economics('synthetic-economics-session', '20000000-0000-4000-8000-000000000001', 'snapshots');
+    IF jsonb_array_length(res->'data') <> 2 THEN
+        RAISE EXCEPTION 'Expected two snapshots for tenant A, got %', res;
+    END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM business_economics WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND superseded_at IS NOT NULL) <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'business_economics.recorded') <> 2
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'business_economics.superseded') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'business_state_snapshot.captured') <> 2
+       OR (SELECT count(*) FROM business_state_snapshot WHERE tenant_id = '20000000-0000-4000-8000-000000000001') <> 2 THEN
+        RAISE EXCEPTION 'Expected economics audit and snapshot rows';
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT business_economics_check;
+
 ROLLBACK;

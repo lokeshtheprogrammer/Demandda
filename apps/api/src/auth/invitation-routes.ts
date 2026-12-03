@@ -156,7 +156,14 @@ export function registerInvitations(
       return "code" in r
         ? reply.code(errors[r.code] ?? 422).send(r)
         : reply.send(r);
-    } catch {
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: "invitation_accept_failed",
+          code: (error as { code?: string })?.code,
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      );
       return reply.code(503).send({ code: "INVITATION_SERVICE_UNAVAILABLE" });
     }
   });

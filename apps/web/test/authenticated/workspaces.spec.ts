@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test("OIDC users can create and switch workspaces and sign out", async ({
   page,
@@ -382,12 +382,7 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     "above the remaining monthly budget",
   );
   await expect(page.getByText(/^Refused: over budget for /)).toBeVisible();
-  await page.setViewportSize({ width: 360, height: 900 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
-    360,
-  );
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await checkResponsive(page);
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page.getByRole("link", { name: "Engagement", exact: true }).click();
   await expect(page).toHaveTitle("Engagement | Demandda");
@@ -398,12 +393,7 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await expect(
     page.getByRole("heading", { name: "Approval inbox" }),
   ).toBeVisible();
-  await page.setViewportSize({ width: 360, height: 900 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
-    360,
-  );
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await checkResponsive(page);
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page.getByRole("link", { name: "Privacy", exact: true }).click();
   await expect(page).toHaveTitle("Privacy | Demandda");
@@ -413,12 +403,7 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await expect(
     page.getByRole("heading", { name: "Request history" }),
   ).toBeVisible();
-  await page.setViewportSize({ width: 360, height: 900 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
-    360,
-  );
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await checkResponsive(page);
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page
     .getByRole("link", { name: "Commercial analytics", exact: true })
@@ -428,12 +413,7 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     page.getByRole("heading", { name: "Commercial analytics", level: 1 }),
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "Download CSV" })).toBeVisible();
-  await page.setViewportSize({ width: 360, height: 900 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
-    360,
-  );
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await checkResponsive(page);
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
 
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -441,3 +421,19 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await page.goto(workspaceUrl);
   await expect(page).toHaveURL(/\/login$/);
 });
+
+// Six-width responsive and WCAG 2.2 AA check for the current page. Every width must
+// be free of horizontal page scroll, and axe must report no violations at any width.
+async function checkResponsive(page: Page) {
+  for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+    const results = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(results.violations).toEqual([]);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}

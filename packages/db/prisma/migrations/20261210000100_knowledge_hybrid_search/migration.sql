@@ -10,7 +10,7 @@ LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 SET search_path TO pg_catalog AS $$ SELECT $1 $$;
 CREATE INDEX knowledge_chunk_embedding_hnsw_idx
   ON public.knowledge_chunk USING hnsw
-  ((public.knowledge_embedding_384(embedding)) public.vector_cosine_ops)
+  ((public.knowledge_embedding_384(embedding)::public.vector(384)) public.vector_cosine_ops)
   WITH (m = 16, ef_construction = 64);
 GRANT UPDATE (embedding) ON public.knowledge_chunk TO demandda_workspace_guard;
 
@@ -95,10 +95,10 @@ BEGIN
   ),
   semantic AS (
     SELECT c.id, c.document_id, c.ordinal, c.content, 0::real AS lexical_rank,
-      (public.knowledge_embedding_384(c.embedding) OPERATOR(public.<=>) query_embedding) AS cosine_distance
+      (public.knowledge_embedding_384(c.embedding)::public.vector(384) OPERATOR(public.<=>) query_embedding) AS cosine_distance
     FROM public.knowledge_chunk c
     WHERE c.tenant_id = workspace_id AND c.embedding IS NOT NULL
-    ORDER BY public.knowledge_embedding_384(c.embedding) OPERATOR(public.<=>) query_embedding, c.id LIMIT 30
+    ORDER BY public.knowledge_embedding_384(c.embedding)::public.vector(384) OPERATOR(public.<=>) query_embedding, c.id LIMIT 30
   ),
   candidates AS (
     SELECT * FROM lexical UNION ALL SELECT * FROM semantic

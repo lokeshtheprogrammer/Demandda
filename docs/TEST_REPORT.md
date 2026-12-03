@@ -190,3 +190,29 @@ Hosted CI passed at `15d84dc` (run [47080370829](https://github.com/lokeshthepro
 | `test/authenticated/workspaces.spec.ts`  | AI employee journey: goal created; run before budget refused with the stated reason; budget saved; tool enabled; run queued with 400,000 reserved; run over budget refused and recorded; live status connected; page title says AI employee with the Demandda suffix; axe and 360px width checks. The discover step now waits for its title before axe.                              |
 
 Known limits: the worker's handlers do not yet write to the database and no Postgres lease store is wired, so a run-bearing job fails closed in production; live updates are polled every two seconds and are not event-pushed; the chat and task streams are not built; the stream is not exercised for live changes in a browser test, only its snapshot and boundaries.
+
+## S5 and S6 verification
+
+Each passing commit is the first one that passed hosted CI for that slice after the failures listed. Failed runs remain in the history.
+
+| Slice                          | Passing commit | Passing run   | Earlier failed commit                                                       |
+| ------------------------------ | -------------- | ------------- | --------------------------------------------------------------------------- |
+| S5 engagement                  | `565cb11`      | `47092778261` | none                                                                        |
+| S6 commercial analytics domain | `c510fe7`      | `47093705508` | none                                                                        |
+| S6 DataRequest                 | `594bf89`      | `47097385505` | `017aae8` (permission denied reading data_request directly)                 |
+| S6 analytics API and UI        | `4dcc860`      | `47099928121` | `85165a6` (reviewer identity rolled back by an earlier savepoint)           |
+| S6 demo workspaces             | `c712b81`      | `47102408365` | `b0e1275` (duplicate identifier in the OIDC suite)                          |
+| S6 six-width QA and drill      | `a32b90f`      | `47104571550` | `6c53cf6` (apt package not found), `61e7379` (client newer than the server) |
+
+Evidence by area:
+
+- Engagement: OIDC suite (401, forged CSRF 403, invalid operation 422, lead and draft creation, dispatch gated 409) and security SQL for the pipeline, consent gating, separation of duties, approval gate, connector verification, kill switch, outbox claims, backoff, unknown outcomes and reconciliation.
+- Data requests: security SQL covers a forged session, reviewer refusal, cross-tenant refusal, export, duplicate deletion refusal, cooling-off refusal, cancel, direct table access refusal for the identity role, execution after the cooling-off period, and five privacy audit rows. OIDC suite covers 401, forged CSRF 403, invalid request 422, export 200, scheduling 201, duplicate 409, early execution 409 and cancel 200.
+- Commercial analytics: 12 domain unit tests cover known and unknown sources in exact micro-units, the currency filter, reconciliation state and formula-safe CSV. Security SQL refuses forged sessions and cross-tenant reads and checks that no personal field is returned. OIDC suite covers 401, invalid currency 422, the JSON summary and CSV headers.
+- Demo workspaces: the seed runs in CI and is idempotent. The OIDC suite asserts demo_mode false for a real workspace. The banner is not asserted in a browser.
+- Responsive and accessibility: the authenticated E2E checks the pages its journey visits at 360, 390, 768, 1024, 1440 and 1920 px, with no horizontal page scroll and no axe violations tagged wcag2a, wcag2aa, wcag21aa or wcag22aa.
+- Backup and restore: see the runbook for the observed drill values.
+
+Local gates were run for the code: format check, lint, db:validate, db:generate, typecheck, build and unit tests. The security SQL and OIDC suite need PostgreSQL and ran only in CI.
+
+Known limits: no pilot evidence is collected; the outbox worker loop is not run against a live database in CI; the demo banner is not browser-tested; the six-width check covers only the pages in the E2E journey.

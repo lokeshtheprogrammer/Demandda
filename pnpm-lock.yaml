@@ -26,6 +26,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@demandda/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       '@nestjs/common':
         specifier: 11.2.12
         version: 11.2.12(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0)

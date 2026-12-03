@@ -2,6 +2,28 @@
   "name": "@demandda/domain",
   "private": true,
   "type": "module",
+  "exports": {
+    "./ai-runs": {
+      "types": "./dist/ai-runs.d.ts",
+      "import": "./dist/ai-runs.js"
+    },
+    "./business-economics": {
+      "types": "./dist/business-economics.d.ts",
+      "import": "./dist/business-economics.js"
+    },
+    "./economics": {
+      "types": "./dist/economics.d.ts",
+      "import": "./dist/economics.js"
+    },
+    "./engagement": {
+      "types": "./dist/engagement.d.ts",
+      "import": "./dist/engagement.js"
+    },
+    "./matching": {
+      "types": "./dist/matching.d.ts",
+      "import": "./dist/matching.js"
+    }
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "pnpm build && node --test test/*.test.mjs",

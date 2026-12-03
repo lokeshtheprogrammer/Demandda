@@ -1,6 +1,33 @@
 import type { FastifyAdapter } from "@nestjs/platform-fastify";
 import { digest, type IdentityStore } from "./store.js";
 import { readSessionCookie, validCsrf } from "./session-cookie.js";
+import { validateEconomicsVersion } from "@demandda/domain/business-economics";
+
+// Enforces the shared domain rules (currency, non-negative money, margin range,
+// window order) before the guarded SQL function runs. Overlap stays in SQL.
+function domainRejection(input: {
+  currency: string;
+  unitCostMicro: string | null;
+  fixedCostMicro: string | null;
+  targetMarginBps: number | null;
+  validFrom: string;
+  validUntil: string | null;
+}): string | null {
+  const money = (micro: string | null) => ({
+    currency: input.currency,
+    micro: micro === null ? null : BigInt(micro),
+  });
+  const result = validateEconomicsVersion({
+    id: "candidate",
+    currency: input.currency,
+    unitCost: money(input.unitCostMicro),
+    fixedCost: money(input.fixedCostMicro),
+    targetMarginBps: input.targetMarginBps,
+    effectiveFrom: input.validFrom,
+    effectiveTo: input.validUntil,
+  });
+  return result.ok ? null : result.code;
+}
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const micro = /^(0|[1-9][0-9]{0,17})$/;
@@ -111,6 +138,14 @@ export function registerEconomics(
         return reply.code(401).send({ code: "UNAUTHENTICATED" });
       const input = parseEconomics(request.body);
       if (!input) return reply.code(422).send({ code: "INVALID_ECONOMICS" });
+      // parseEconomics has already validated these shapes.
+      const rejection = domainRejection(
+        input as Parameters<typeof domainRejection>[0],
+      );
+      if (rejection)
+        return reply
+          .code(422)
+          .send({ code: "INVALID_ECONOMICS", reason: rejection });
       if (
         request.headers.origin !== origin ||
         !validCsrf(session, request.headers["x-csrf-token"])

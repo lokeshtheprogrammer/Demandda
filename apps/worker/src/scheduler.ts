@@ -130,7 +130,7 @@ export function dueLocalOccurrence(input: LocalOccurrenceInput): {
             (civilEpoch(input.lastDispatchedAt, formatter) - anchorCivil) /
               step,
           )
-        : index;
+        : -1;
       return {
         dispatch: {
           at: instant,

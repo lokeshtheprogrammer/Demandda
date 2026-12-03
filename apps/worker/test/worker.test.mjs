@@ -198,6 +198,19 @@ test("local schedules keep wall time across DST and resolve gaps and folds deter
   assert.equal(fold.dispatch.at.toISOString(), "2030-11-03T05:30:00.000Z");
 });
 
+test("local schedule misfires count skipped calendar occurrences without a prior dispatch", () => {
+  const result = dueLocalOccurrence({
+    scheduleId: schedule,
+    cadence: "DAILY",
+    anchorLocal: "2030-03-09T09:00",
+    timeZone: "America/New_York",
+    lastDispatchedAt: null,
+    now: new Date("2030-03-12T14:30:00.000Z"),
+  });
+  assert.equal(result.dispatch.at.toISOString(), "2030-03-12T13:00:00.000Z");
+  assert.equal(result.skipped, 3);
+});
+
 test("retries are spent or unrecoverable failures are terminal", () => {
   const error = new Error("boom");
   assert.equal(

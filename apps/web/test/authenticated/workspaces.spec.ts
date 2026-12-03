@@ -389,6 +389,22 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
+  await page.getByRole("link", { name: "Engagement", exact: true }).click();
+  await expect(page).toHaveTitle("Engagement | Demandda");
+  await expect(
+    page.getByRole("heading", { name: "Engagement", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByText(/NRITAX\.AI: disabled\./)).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Approval inbox" }),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    360,
+  );
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
 
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);

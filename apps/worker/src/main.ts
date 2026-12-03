@@ -1,4 +1,5 @@
 import { startRuntime, type Handlers } from "./runtime.js";
+import { startOutboxRunner } from "./outbox-runner.js";
 
 // Handlers for ingestion, discovery, agent, dispatch, reconcile and maintenance
 // are wired in later slices. Until then a job that reaches one fails and is
@@ -36,6 +37,31 @@ const runtime = startRuntime({
   handlers,
 });
 
-const stop = () => void runtime.close().then(() => process.exit(0));
+// The NRITAX.AI outbox runs only when the engagement worker database is configured
+// AND the connector is enabled. Otherwise it stays idle and claims nothing.
+const log = (event: Record<string, unknown>) =>
+  console.log(JSON.stringify(event));
+const engagementDatabaseUrl = process.env.ENGAGEMENT_WORKER_DATABASE_URL;
+let outbox: { stop: () => Promise<void> } = { stop: async () => {} };
+if (engagementDatabaseUrl) {
+  outbox = startOutboxRunner({
+    databaseUrl: engagementDatabaseUrl,
+    env: process.env,
+    intervalMs: 5000,
+    batchSize: 10,
+    leaseSeconds: 120,
+    log,
+  });
+} else {
+  log({
+    event: "outbox_idle",
+    reason: "ENGAGEMENT_WORKER_DATABASE_URL_MISSING",
+  });
+}
+
+const stop = () =>
+  void Promise.all([runtime.close(), outbox.stop()]).then(() =>
+    process.exit(0),
+  );
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);

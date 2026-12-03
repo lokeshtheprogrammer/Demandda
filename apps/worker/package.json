@@ -13,10 +13,12 @@
   "dependencies": {
     "@demandda/domain": "workspace:*",
     "bullmq": "5.81.6",
-    "ioredis": "5.11.1"
+    "ioredis": "5.11.1",
+    "pg": "8.23.1"
   },
   "devDependencies": {
     "@types/node": "24.12.0",
-    "tsx": "4.23.15"
+    "tsx": "4.23.15",
+    "@types/pg": "8.23.1"
   }
 }

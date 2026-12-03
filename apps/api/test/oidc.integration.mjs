@@ -1498,6 +1498,196 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     { action: "discover.signal_created", n: 1 },
   ]);
 
+  const ai = (cookie, csrf, payload) =>
+    app.inject({
+      method: payload ? "POST" : "GET",
+      url: workspaces + "/" + workspaceId + "/ai",
+      headers: payload ? { cookie, origin, "x-csrf-token": csrf } : { cookie },
+      payload,
+    });
+  assert.equal(
+    (
+      await app.inject({
+        method: "GET",
+        url: workspaces + "/" + workspaceId + "/ai",
+      })
+    ).statusCode,
+    401,
+  );
+  const aiEmpty = await ai(rotatedCookie);
+  assert.equal(aiEmpty.statusCode, 200);
+  assert.deepEqual(aiEmpty.json().data.goals, []);
+  assert.equal(aiEmpty.json().data.budget.limitMicro, null);
+  assert.equal(
+    (
+      await ai(rotatedCookie, "forged-token", {
+        operation: "create_goal",
+        title: "Forged goal",
+      })
+    ).statusCode,
+    403,
+  );
+  assert.equal(
+    (await ai(rotatedCookie, signedIn.csrfToken, { operation: "drop_all" }))
+      .statusCode,
+    422,
+  );
+
+  const goal = await ai(rotatedCookie, signedIn.csrfToken, {
+    operation: "create_goal",
+    title: "Nursery follow-up goal",
+    objective: "Score inbound RFQs weekly",
+  });
+  assert.equal(goal.statusCode, 201);
+  const goalId = goal.json().data.id;
+
+  // Fail closed: no budget policy means no admission and no reservation.
+  const unfunded = await ai(rotatedCookie, signedIn.csrfToken, {
+    operation: "admit_run",
+    goalId,
+    requestedToolKeys: [],
+    maxSteps: 3,
+    maxCostMicro: "100",
+  });
+  assert.equal(unfunded.statusCode, 409);
+  assert.equal(unfunded.json().code, "BUDGET_NOT_CONFIGURED");
+
+  const policy = await ai(rotatedCookie, signedIn.csrfToken, {
+    operation: "set_budget_policy",
+    limitMicro: "1000000",
+  });
+  assert.equal(policy.statusCode, 201);
+  const enableTool = await ai(rotatedCookie, signedIn.csrfToken, {
+    operation: "set_tool_enabled",
+    toolKey: "knowledge.search",
+    enabled: true,
+  });
+  assert.equal(enableTool.statusCode, 200);
+
+  // @demandda/domain refuses a disabled tool and an over-budget request.
+  const disabledTool = await ai(rotatedCookie, signedIn.csrfToken, {
+    operation: "admit_run",
+    goalId,
+    requestedToolKeys: ["drafts.create"],
+    maxSteps: 3,
+    maxCostMicro: "100",
+  });
+  assert.equal(disabledTool.statusCode, 403);
+  assert.equal(disabledTool.json().code, "TOOL_NOT_AUTHORIZED");
+  const overBudget = await ai(rotatedCookie, signedIn.csrfToken, {
+    operation: "admit_run",
+    goalId,
+    requestedToolKeys: ["knowledge.search"],
+    maxSteps: 5,
+    maxCostMicro: "1000001",
+  });
+  assert.equal(overBudget.statusCode, 409);
+  assert.equal(overBudget.json().code, "BUDGET_EXCEEDED");
+
+  for (const bad of [
+    { maxSteps: 0, maxCostMicro: "100" },
+    { maxSteps: 3, maxCostMicro: "1.5" },
+    { maxSteps: 3.5, maxCostMicro: "100" },
+  ]) {
+    assert.equal(
+      (
+        await ai(rotatedCookie, signedIn.csrfToken, {
+          operation: "admit_run",
+          goalId,
+          requestedToolKeys: ["knowledge.search"],
+          ...bad,
+        })
+      ).statusCode,
+      422,
+    );
+  }
+
+  const admitted = await ai(rotatedCookie, signedIn.csrfToken, {
+    operation: "admit_run",
+    goalId,
+    requestedToolKeys: ["knowledge.search"],
+    maxSteps: 5,
+    maxCostMicro: "400000",
+  });
+  assert.equal(admitted.statusCode, 201);
+  assert.equal(admitted.json().data.status, "QUEUED");
+  assert.equal(admitted.json().data.reservedMicro, "400000");
+  const runId = admitted.json().data.runId;
+
+  const staleStart = await ai(rotatedCookie, signedIn.csrfToken, {
+    operation: "start_run",
+    runId,
+    fenceToken: 1,
+  });
+  assert.equal(staleStart.statusCode, 409);
+  assert.equal(staleStart.json().code, "FENCE_REJECTED");
+  const started = await ai(rotatedCookie, signedIn.csrfToken, {
+    operation: "start_run",
+    runId,
+    fenceToken: 0,
+  });
+  assert.equal(started.statusCode, 200);
+  assert.equal(started.json().data.fenceToken, 1);
+
+  const finished = await ai(rotatedCookie, signedIn.csrfToken, {
+    operation: "finish_run",
+    runId,
+    fenceToken: 1,
+    status: "SUCCEEDED",
+    actualMicro: "250000",
+  });
+  assert.equal(finished.statusCode, 200);
+  assert.equal(finished.json().data.releasedMicro, "150000");
+
+  const settled = (await ai(rotatedCookie)).json().data;
+  assert.equal(settled.budget.committedMicro, "250000");
+  assert.equal(settled.budget.limitMicro, "1000000");
+  assert.equal(settled.runs.length, 2);
+  assert.ok(settled.runs.some((run) => run.status === "BUDGET_EXCEEDED"));
+  assert.ok(settled.runs.some((run) => run.status === "SUCCEEDED"));
+
+  const schedule = await ai(rotatedCookie, signedIn.csrfToken, {
+    operation: "create_schedule",
+    goalId,
+    cadence: "WEEKLY",
+    nextRunAt: "2030-01-01T00:00:00Z",
+  });
+  assert.equal(schedule.statusCode, 201);
+  const pausedSchedule = await ai(rotatedCookie, signedIn.csrfToken, {
+    operation: "set_schedule_enabled",
+    scheduleId: schedule.json().data.id,
+    enabled: false,
+  });
+  assert.equal(pausedSchedule.statusCode, 200);
+
+  // A revoked member sees and changes nothing.
+  assert.equal((await ai(secondCookie)).statusCode, 404);
+  assert.equal(
+    (
+      await ai(secondCookie, secondSession.csrfToken, {
+        operation: "create_goal",
+        title: "Revoked goal",
+      })
+    ).statusCode,
+    404,
+  );
+
+  const aiAudit = await admin.query(
+    "SELECT action, count(*)::int AS n FROM audit_event WHERE tenant_id = $1 AND action LIKE 'ai.%' GROUP BY action ORDER BY action",
+    [workspaceId],
+  );
+  assert.deepEqual(aiAudit.rows, [
+    { action: "ai.budget_policy_set", n: 1 },
+    { action: "ai.goal_created", n: 1 },
+    { action: "ai.run_admitted", n: 1 },
+    { action: "ai.run_budget_exceeded", n: 1 },
+    { action: "ai.run_finished", n: 1 },
+    { action: "ai.run_started", n: 1 },
+    { action: "ai.schedule_created", n: 1 },
+    { action: "ai.schedule_updated", n: 1 },
+    { action: "ai.tool_config_set", n: 1 },
+  ]);
+
   await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [
     workspaceId,
   ]);

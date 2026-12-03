@@ -63,6 +63,10 @@ export type Match = {
   }[];
   decisions: Decision[];
   createdAt: string;
+  stale?: string[];
+  capacityState?: string | null;
+  scoredAt?: string;
+  rescoreCount?: number;
 };
 
 export type Signal = {
@@ -75,6 +79,9 @@ export type Signal = {
   revision: number;
   revisions: Revision[];
   matches: Match[];
+  requestedUnits?: string | null;
+  windowStart?: string | null;
+  windowEnd?: string | null;
 };
 
 export type Economics = {
@@ -103,8 +110,63 @@ type Props = {
   csrf: string;
   canEdit: boolean;
   canDecide: boolean;
+  canConfigure?: boolean;
   data: DiscoverData;
 };
+
+const staleLabels: Record<string, string> = {
+  SIGNAL_REVISED: "the signal was revised",
+  SCORING_CONFIG_CHANGED: "the scoring weights changed",
+  EVIDENCE_CHANGED: "the evidence changed",
+  TARGET_CHANGED: "the offering or capability changed",
+  CAPACITY_CHANGED: "capacity changed",
+};
+
+const capacityLabels: Record<string, string> = {
+  FEASIBLE: "Capacity available for the requested window",
+  INSUFFICIENT: "Not enough capacity in the requested window",
+  UNVERIFIED: "Capacity is not verified",
+  UNKNOWN_QUANTITY: "Capacity quantity is unknown",
+  NO_CAPACITY: "No capacity is linked",
+  NOT_REQUESTED: "No capacity window requested",
+};
+
+// Reads the optional quantity and window fields shared by the create and
+// revise forms. Returns an error message or the fields to send.
+function windowFields(
+  fields: FormData,
+): { error: string } | { body: Record<string, string> } {
+  const units = String(fields.get("requestedUnits") ?? "").trim();
+  const start = String(fields.get("windowStart") ?? "").trim();
+  const end = String(fields.get("windowEnd") ?? "").trim();
+  if (Boolean(start) !== Boolean(end))
+    return { error: "Enter both the window start and end, or neither." };
+  if (units && !/^\d+(\.\d{1,6})?$/.test(units))
+    return { error: "Enter the quantity as a number with up to 6 decimals." };
+  if (units && Number(units) <= 0)
+    return { error: "The quantity must be greater than zero." };
+  if (units && !start)
+    return { error: "A requested quantity needs a window start and end." };
+  const body: Record<string, string> = {};
+  if (start && end) {
+    const from = new Date(start);
+    const until = new Date(end);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(until.getTime()))
+      return { error: "Enter valid window dates." };
+    if (until <= from)
+      return { error: "The window end must be after the start." };
+    if (until.getTime() - from.getTime() > 366 * 86_400_000)
+      return { error: "The window can span at most 366 days." };
+    body.windowStart = from.toISOString();
+    body.windowEnd = until.toISOString();
+  }
+  if (units) body.requestedUnits = units;
+  return { body };
+}
+
+function localInput(value: string | null | undefined) {
+  return value ? value.slice(0, 16) : "";
+}
 
 const sourceKinds = [
   ["CUSTOMER_REQUEST", "Customer request"],
@@ -140,6 +202,7 @@ const errorMessages: Record<string, string> = {
   MATCH_NOT_FOUND: "That match was not found.",
   SCORING_CONFIG_STALE: "The scoring settings changed. Refresh and try again.",
   REVISION_CONFLICT: "The signal changed. Refresh and try again.",
+  MATCH_INPUTS_STALE: "The match inputs changed. Re-score it and try again.",
   WORKSPACE_SUSPENDED: "This workspace is suspended.",
 };
 
@@ -175,6 +238,7 @@ export function DiscoverWorkspace({
   csrf,
   canEdit,
   canDecide,
+  canConfigure = false,
   data,
 }: Props) {
   const router = useRouter();
@@ -197,8 +261,12 @@ export function DiscoverWorkspace({
         ) ?? null)
       : null;
 
-  async function send(body: Record<string, unknown>) {
-    if (pending) return false;
+  // Resolves to the response body's data (an object, possibly empty) on
+  // success, or null when the change was refused.
+  async function send(
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown> | null> {
+    if (pending) return null;
     setPending(true);
     setError("");
     setNotice("");
@@ -216,17 +284,86 @@ export function DiscoverWorkspace({
           (failure.code && errorMessages[failure.code]) ??
             "The change could not be saved.",
         );
-        return false;
+        return null;
       }
+      const payload = (await response.json().catch(() => ({}))) as {
+        data?: Record<string, unknown>;
+      };
       router.refresh();
-      return true;
+      return payload.data ?? {};
     } catch {
       setError("The change could not be saved.");
-      return false;
+      return null;
     } finally {
       setPending(false);
     }
   }
+
+  async function onRevise(signal: Signal, event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const extra = windowFields(fields);
+    if ("error" in extra) {
+      setError(extra.error);
+      return;
+    }
+    const reference = String(fields.get("sourceReference") ?? "").trim();
+    const saved = await send({
+      operation: "revise_signal",
+      demandSignalId: signal.id,
+      expectedRevision: signal.revision,
+      title: String(fields.get("title") ?? ""),
+      summary: String(fields.get("summary") ?? ""),
+      ...(reference ? { sourceReference: reference } : {}),
+      ...extra.body,
+    });
+    if (saved) {
+      setNotice(
+        `Revised to revision ${Number(saved.revision ?? signal.revision + 1)}; ${Number(saved.rescored ?? 0)} matches re-scored.`,
+      );
+    }
+  }
+
+  async function onScoring(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const weights = ["evidenceBps", "freshnessBps", "commercialBps"].map(
+      (name) => Number(fields.get(name) ?? ""),
+    );
+    if (weights.some((value) => !Number.isInteger(value) || value < 0)) {
+      setError("Enter each weight as a whole number of basis points.");
+      return;
+    }
+    if (weights.reduce((sum, value) => sum + value, 0) !== 10000) {
+      setError("The three weights must add up to 10000 basis points.");
+      return;
+    }
+    const saved = await send({
+      operation: "set_scoring_config",
+      evidenceBps: weights[0],
+      freshnessBps: weights[1],
+      commercialBps: weights[2],
+    });
+    if (saved) {
+      setNotice(
+        `Scoring weights saved as version ${Number(saved.version ?? data.scoringConfig.version + 1)}; ${Number(saved.rescored ?? 0)} matches re-scored.`,
+      );
+    }
+  }
+
+  async function onRescore(target: { matchId?: string }) {
+    const saved = await send({ operation: "rescore", ...target });
+    if (saved) {
+      setNotice(`${Number(saved.rescored ?? 0)} matches re-scored.`);
+    }
+  }
+
+  const staleCount = data.signals.reduce(
+    (count, signal) =>
+      count +
+      signal.matches.filter((match) => (match.stale ?? []).length > 0).length,
+    0,
+  );
 
   async function onSignal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -237,8 +374,14 @@ export function DiscoverWorkspace({
       setError("Choose the date the signal was observed.");
       return;
     }
+    const extra = windowFields(fields);
+    if ("error" in extra) {
+      setError(extra.error);
+      return;
+    }
     const reference = String(fields.get("sourceReference") ?? "").trim();
     const saved = await send({
+      ...extra.body,
       operation: "create_signal",
       sourceKind: String(fields.get("sourceKind") ?? ""),
       title: String(fields.get("title") ?? ""),
@@ -356,6 +499,18 @@ export function DiscoverWorkspace({
               Summary (optional)
               <textarea name="summary" rows={3} maxLength={2000} />
             </label>
+            <label>
+              Requested quantity (optional)
+              <input name="requestedUnits" inputMode="decimal" maxLength={24} />
+            </label>
+            <label>
+              Window start (optional)
+              <input name="windowStart" type="datetime-local" />
+            </label>
+            <label>
+              Window end (optional)
+              <input name="windowEnd" type="datetime-local" />
+            </label>
             <button type="submit" disabled={pending}>
               Save signal
             </button>
@@ -375,6 +530,75 @@ export function DiscoverWorkspace({
           {error}
         </p>
       ) : null}
+
+      <section aria-labelledby="scoring-heading" className="discover-panel">
+        <h2 id="scoring-heading">Scoring weights</h2>
+        <p className="discover-meta">
+          Current version {data.scoringConfig.version}
+        </p>
+        {canConfigure ? (
+          <form className="discover-form" onSubmit={onScoring}>
+            <label>
+              Evidence weight (basis points)
+              <input
+                name="evidenceBps"
+                type="number"
+                min={0}
+                max={10000}
+                step={1}
+                required
+                defaultValue={data.scoringConfig.evidenceBps}
+              />
+            </label>
+            <label>
+              Freshness weight (basis points)
+              <input
+                name="freshnessBps"
+                type="number"
+                min={0}
+                max={10000}
+                step={1}
+                required
+                defaultValue={data.scoringConfig.freshnessBps}
+              />
+            </label>
+            <label>
+              Commercial weight (basis points)
+              <input
+                name="commercialBps"
+                type="number"
+                min={0}
+                max={10000}
+                step={1}
+                required
+                defaultValue={data.scoringConfig.commercialBps}
+              />
+            </label>
+            <p className="discover-meta discover-wide">
+              The three weights must add up to 10000.
+            </p>
+            <button type="submit" disabled={pending}>
+              Save scoring weights
+            </button>
+          </form>
+        ) : (
+          <p className="discover-meta">
+            Evidence {data.scoringConfig.evidenceBps} · freshness{" "}
+            {data.scoringConfig.freshnessBps} · commercial{" "}
+            {data.scoringConfig.commercialBps} basis points. Only owners and
+            admins can change the weights.
+          </p>
+        )}
+        {canEdit && staleCount > 0 ? (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => onRescore({})}
+          >
+            Re-score all stale ({staleCount})
+          </button>
+        ) : null}
+      </section>
 
       <section aria-labelledby="signals-heading">
         <h2 id="signals-heading">Demand signals</h2>
@@ -397,6 +621,81 @@ export function DiscoverWorkspace({
                   {signal.revision}
                 </p>
                 {signal.summary ? <p>{signal.summary}</p> : null}
+                {signal.windowStart && signal.windowEnd ? (
+                  <p className="discover-meta">
+                    {signal.requestedUnits
+                      ? `Requested ${signal.requestedUnits} units`
+                      : "Window"}{" "}
+                    from {day(signal.windowStart)} to {day(signal.windowEnd)}
+                  </p>
+                ) : null}
+
+                {canEdit ? (
+                  <details className="discover-revise">
+                    <summary>Revise signal</summary>
+                    <form
+                      className="discover-form"
+                      aria-label={`Revise ${signal.title}`}
+                      onSubmit={(event) => onRevise(signal, event)}
+                    >
+                      <label>
+                        Signal title
+                        <input
+                          name="title"
+                          required
+                          minLength={3}
+                          maxLength={200}
+                          defaultValue={signal.title}
+                        />
+                      </label>
+                      <label>
+                        Source reference (optional)
+                        <input
+                          name="sourceReference"
+                          maxLength={2048}
+                          defaultValue={signal.sourceReference ?? ""}
+                        />
+                      </label>
+                      <label className="discover-wide">
+                        Summary (optional)
+                        <textarea
+                          name="summary"
+                          rows={3}
+                          maxLength={2000}
+                          defaultValue={signal.summary}
+                        />
+                      </label>
+                      <label>
+                        Requested quantity (optional)
+                        <input
+                          name="requestedUnits"
+                          inputMode="decimal"
+                          maxLength={24}
+                          defaultValue={signal.requestedUnits ?? ""}
+                        />
+                      </label>
+                      <label>
+                        Window start (optional)
+                        <input
+                          name="windowStart"
+                          type="datetime-local"
+                          defaultValue={localInput(signal.windowStart)}
+                        />
+                      </label>
+                      <label>
+                        Window end (optional)
+                        <input
+                          name="windowEnd"
+                          type="datetime-local"
+                          defaultValue={localInput(signal.windowEnd)}
+                        />
+                      </label>
+                      <button type="submit" disabled={pending}>
+                        Save revision
+                      </button>
+                    </form>
+                  </details>
+                ) : null}
 
                 {canEdit && targets.length > 0 ? (
                   <form
@@ -459,6 +758,33 @@ export function DiscoverWorkspace({
                             openDetails(signal.id, match.id, trigger)
                           }
                         />
+                        <p className="discover-meta">
+                          {match.capacityState
+                            ? (capacityLabels[match.capacityState] ??
+                              match.capacityState)
+                            : "Capacity not assessed"}
+                        </p>
+                        {(match.stale ?? []).length > 0 ? (
+                          <div className="discover-stale">
+                            <p>
+                              <strong>Needs re-scoring:</strong>{" "}
+                              {(match.stale ?? [])
+                                .map((reason) => staleLabels[reason] ?? reason)
+                                .join("; ")}
+                              .
+                            </p>
+                            {canEdit ? (
+                              <button
+                                type="button"
+                                disabled={pending}
+                                aria-label={`Re-score ${match.target.name}`}
+                                onClick={() => onRescore({ matchId: match.id })}
+                              >
+                                Re-score
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </li>
                     ))}
                   </ul>

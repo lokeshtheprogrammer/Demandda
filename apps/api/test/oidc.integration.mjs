@@ -378,6 +378,28 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   await assert.rejects(runtime.query("SELECT * FROM business_profile"), {
     code: "42501",
   });
+  // BEGIN A5
+  for (const unsafeWebsite of [
+    "http://169.254.169.254/latest/meta-data/",
+    "http://localhost:8080/",
+  ]) {
+    const refused = await profile(rotatedCookie, {
+      ...detailsForProfile,
+      version: "2",
+      websiteUrl: unsafeWebsite,
+    });
+    assert.equal(refused.statusCode, 422, unsafeWebsite);
+    assert.deepEqual(refused.json(), { code: "UNSAFE_WEBSITE_URL" });
+  }
+  const publicWebsite = await profile(rotatedCookie, {
+    ...detailsForProfile,
+    version: "2",
+    regions: ["Kerala"],
+    websiteUrl: "https://nursery.example.invalid/",
+  });
+  assert.equal(publicWebsite.statusCode, 200, publicWebsite.payload);
+  assert.equal(publicWebsite.json().data.version, "3");
+  // END A5
 
   const teamUrl = workspaces + "/" + workspaceId + "/members";
   const roster = (cookie) => app.inject({ url: teamUrl, headers: { cookie } });

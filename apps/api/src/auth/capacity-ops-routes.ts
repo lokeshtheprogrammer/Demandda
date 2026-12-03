@@ -81,6 +81,42 @@ export function registerCapacityOperations(
       );
     },
   });
+
+  server.route<{
+    Params: { id: string };
+    Querystring: Record<string, string | undefined>;
+  }>({
+    method: "GET",
+    url: "/api/v1/workspaces/:id/capacity/plan",
+    async handler(request, reply) {
+      const session = readSessionCookie(request.headers.cookie);
+      if (!store || !session)
+        return reply.code(401).send({ code: "UNAUTHENTICATED" });
+      if (!uuid.test(request.params.id))
+        return reply.code(404).send({ code: "WORKSPACE_NOT_FOUND" });
+      const { offeringId, units, from, until } = request.query ?? {};
+      if (typeof offeringId !== "string" || !uuid.test(offeringId))
+        return reply.code(404).send({ code: "OFFERING_NOT_FOUND" });
+      const quote =
+        units !== undefined || from !== undefined || until !== undefined
+          ? JSON.stringify({ units, from, until })
+          : null;
+      try {
+        const { rows } = await store.pool.query<{
+          result: { code: keyof typeof errors } | { data: unknown };
+        }>(
+          "SELECT workspace_capacity_plan($1,$2::uuid,$3::uuid,$4::jsonb) AS result",
+          [digest(session), request.params.id, offeringId, quote],
+        );
+        const result = rows[0].result;
+        if ("code" in result)
+          return reply.code(errors[result.code] ?? 422).send(result);
+        return reply.code(200).send(result);
+      } catch {
+        return reply.code(503).send({ code: "CAPACITY_SERVICE_UNAVAILABLE" });
+      }
+    },
+  });
 }
 
 async function run(

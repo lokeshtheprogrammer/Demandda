@@ -1,4 +1,5 @@
 import type { FastifyAdapter } from "@nestjs/platform-fastify";
+import { assessUrl } from "@demandda/domain/url-safety";
 import { digest, type IdentityStore } from "./store.js";
 import { readSessionCookie, validCsrf } from "./session-cookie.js";
 
@@ -105,6 +106,11 @@ export function registerBusinessProfile(
       const input = editing ? parseProfile(request.body) : undefined;
       if (editing && !input)
         return reply.code(422).send({ code: "INVALID_BUSINESS_PROFILE" });
+      // T-13: the twin fetcher will crawl this URL, so refuse anything that
+      // points at loopback, private, link-local or metadata space up front.
+      const website = input?.changes.websiteUrl;
+      if (website && !assessUrl(website).ok)
+        return reply.code(422).send({ code: "UNSAFE_WEBSITE_URL" });
       try {
         const { rows } = await store.pool.query<{
           result: { code: keyof typeof errors } | { data: unknown };

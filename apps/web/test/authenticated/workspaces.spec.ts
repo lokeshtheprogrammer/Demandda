@@ -437,3 +437,41 @@ async function checkResponsive(page: Page) {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 }
+
+// BEGIN C2
+// The demo-advisory membership comes from tests/security/e2e-demo-membership.sql,
+// which CI runs with the migration role before this suite (ANALYST, ACTIVE).
+const demoAdvisoryId = "20000000-0000-4000-8000-0000000000a1";
+
+test("demo workspaces carry the demo banner and normal ones do not", async ({
+  page,
+}) => {
+  await page.goto("/login");
+  await page
+    .getByRole("button", { name: "Continue with your identity provider" })
+    .click();
+  await expect(page).toHaveURL(/\/app$/);
+
+  await page.goto("/app/" + demoAdvisoryId);
+  await expect(
+    page.getByRole("heading", { name: "Demo advisory practice (synthetic)" }),
+  ).toBeVisible();
+  const banner = page.getByRole("note", { name: "Demo workspace" });
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText("Demo workspace.");
+  await expect(banner).toContainText("External sends are disabled.");
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+  const fixture = Date.now().toString(36);
+  const name = "Plain test workspace " + fixture;
+  await page.goto("/app");
+  await page.getByLabel("Workspace name").fill(name);
+  await page.getByLabel("Workspace address").fill("plain-" + fixture);
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  await expect(page.getByRole("note", { name: "Demo workspace" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByText("External sends are disabled.")).toHaveCount(0);
+});
+// END C2

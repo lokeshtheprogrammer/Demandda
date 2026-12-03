@@ -19,7 +19,7 @@ trap 'rm -rf "${WORK_DIR}"' EXIT
 
 # Tools come from the same PostgreSQL major version as the server, so the dump does
 # not carry settings that the server cannot read. The image is the CI service image.
-PG_IMAGE="${PG_IMAGE:-postgres:16.16}"
+PG_IMAGE="${PG_IMAGE:-pgvector/pgvector:0.8.1-pg16}"
 pgtool() { docker run --rm --network host -v "${WORK_DIR}:${WORK_DIR}" "${PG_IMAGE}" "$@"; }
 
 echo "tool_pg_dump=$(pgtool pg_dump --version)"

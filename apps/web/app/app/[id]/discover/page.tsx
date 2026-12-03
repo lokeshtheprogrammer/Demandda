@@ -40,6 +40,7 @@ export default async function Discover({
             workspace.role,
           )}
           canDecide={["OWNER", "ADMIN", "REVIEWER"].includes(workspace.role)}
+          canConfigure={["OWNER", "ADMIN"].includes(workspace.role)}
           data={data}
         />
       ) : (

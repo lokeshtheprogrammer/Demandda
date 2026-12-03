@@ -102,6 +102,7 @@ model Tenant {
   facts           BusinessFact[]
   economics       BusinessEconomics[]
   economicsSnapshots BusinessStateSnapshot[]
+  capacityReservations CapacityReservation[]
 
   @@map("tenant")
 }
@@ -351,6 +352,7 @@ model BusinessOffering {
   tenant            Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   entity            TwinEntity             @relation(fields: [tenantId, entityId, entityKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: NoAction)
   capacityLinks     OfferingCapacityLink[]
+  capacityReservations CapacityReservation[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, sku])
@@ -378,6 +380,7 @@ model OperationalCapacity {
   tenant            Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   entity            TwinEntity             @relation(fields: [tenantId, entityId, entityKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: NoAction)
   links             OfferingCapacityLink[]
+  reservations      CapacityReservation[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, resourceCode, periodStart, periodEnd, revision], map: "operational_capacity_resource_window_key")
@@ -401,4 +404,25 @@ model OfferingCapacityLink {
   @@unique([tenantId, offeringId, capacityId])
   @@index([tenantId, capacityId])
   @@map("offering_capacity_link")
+}
+
+model CapacityReservation {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String           @map("tenant_id") @db.Uuid
+  groupId        String           @map("group_id") @db.Uuid
+  offeringId     String           @map("offering_id") @db.Uuid
+  capacityId     String           @map("capacity_id") @db.Uuid
+  quantity       Decimal          @db.Decimal(24, 6)
+  requestedFrom  DateTime         @map("requested_from") @db.Timestamptz
+  requestedUntil DateTime         @map("requested_until") @db.Timestamptz
+  status         String           @default("ACTIVE")
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  releasedAt     DateTime?        @map("released_at") @db.Timestamptz
+  tenant         Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  offering       BusinessOffering @relation(fields: [tenantId, offeringId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  capacity       OperationalCapacity @relation(fields: [tenantId, capacityId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, groupId])
+  @@map("capacity_reservation")
 }

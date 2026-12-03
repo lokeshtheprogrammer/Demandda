@@ -291,4 +291,113 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT business_economics_check;
 
+SAVEPOINT capacity_ops_check;
+RESET ROLE;
+INSERT INTO twin_entity (id, tenant_id, kind, external_key) VALUES
+('40000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 'OFFERING', 'capacity-offering'),
+('40000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', 'RESOURCE', 'capacity-labour');
+INSERT INTO business_offering (id, tenant_id, entity_id, entity_kind, sku, name, category, unit_code, currency)
+VALUES ('50000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000001', 'OFFERING', 'CAP-1', 'Planter', 'Garden', 'UNIT', 'INR');
+INSERT INTO operational_capacity (id, tenant_id, entity_id, resource_code, resource_type, name, unit_code, period_start, period_end, available_qty)
+VALUES ('60000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000002',
+        'labour', 'STAFF_HOURS', 'Labour', 'HOUR', '2031-01-01T00:00:00Z', '2031-02-01T00:00:00Z', 10);
+INSERT INTO identity_session (token_hash, user_id, expires_at)
+VALUES ('synthetic-capacity-session', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+BEGIN
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'link',
+        '{"offeringId":"50000000-0000-4000-8000-000000000001","capacityId":"60000000-0000-4000-8000-000000000001","factor":"2"}'::jsonb, 'cap-req-1');
+    IF res->'data'->>'id' IS NULL THEN RAISE EXCEPTION 'Expected link id, got %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'link',
+        '{"offeringId":"50000000-0000-4000-8000-000000000001","capacityId":"60000000-0000-4000-8000-000000000001","factor":"2"}'::jsonb, 'cap-req-2');
+    IF res->>'code' <> 'CAPACITY_LINK_EXISTS' THEN RAISE EXCEPTION 'Duplicate link accepted: %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'reserve',
+        '{"offeringId":"50000000-0000-4000-8000-000000000001","units":"1","from":"2031-01-05T00:00:00Z","until":"2031-01-06T00:00:00Z"}'::jsonb, 'cap-req-3');
+    IF res->>'code' <> 'CAPACITY_NOT_VERIFIED' THEN RAISE EXCEPTION 'Unverified capacity was reserved: %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'verify',
+        '{"capacityId":"60000000-0000-4000-8000-000000000001"}'::jsonb, 'cap-req-4');
+    IF res->'data'->>'verification' <> 'VERIFIED' THEN RAISE EXCEPTION 'Verify failed: %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'verify',
+        '{"capacityId":"60000000-0000-4000-8000-000000000001"}'::jsonb, 'cap-req-5');
+    IF res->>'code' <> 'CAPACITY_ALREADY_VERIFIED' THEN RAISE EXCEPTION 'Repeated verify accepted: %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'reserve',
+        '{"offeringId":"50000000-0000-4000-8000-000000000001","units":"6","from":"2031-01-05T00:00:00Z","until":"2031-01-06T00:00:00Z"}'::jsonb, 'cap-req-6');
+    IF res->>'code' <> 'CAPACITY_INSUFFICIENT' THEN RAISE EXCEPTION 'Over-reservation accepted: %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'reserve',
+        '{"offeringId":"50000000-0000-4000-8000-000000000001","units":"4","from":"2031-01-05T00:00:00Z","until":"2031-01-06T00:00:00Z"}'::jsonb, 'cap-req-7');
+    IF res->'data'->>'groupId' IS NULL OR (res->'data'->>'reservations')::int <> 1 THEN RAISE EXCEPTION 'Reservation failed: %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'reserve',
+        '{"offeringId":"50000000-0000-4000-8000-000000000001","units":"2","from":"2031-01-05T00:00:00Z","until":"2031-01-06T00:00:00Z"}'::jsonb, 'cap-req-8');
+    IF res->>'code' <> 'CAPACITY_INSUFFICIENT' THEN RAISE EXCEPTION 'Remaining capacity over-reserved: %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'reserve',
+        '{"offeringId":"50000000-0000-4000-8000-000000000001","units":"1","from":"2032-01-05T00:00:00Z","until":"2032-01-06T00:00:00Z"}'::jsonb, 'cap-req-9');
+    IF res->>'code' <> 'CAPACITY_UNAVAILABLE' THEN RAISE EXCEPTION 'Out-of-window reservation accepted: %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'reserve',
+        '{"offeringId":"50000000-0000-4000-8000-000000000001","units":"abc","from":"2031-01-05T00:00:00Z","until":"2031-01-06T00:00:00Z"}'::jsonb, 'cap-req-10');
+    IF res->>'code' <> 'INVALID_CAPACITY' THEN RAISE EXCEPTION 'Malformed units accepted: %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'list');
+    IF jsonb_array_length(res->'data') <> 1 OR res->'data'->0->>'status' <> 'ACTIVE' OR res->'data'->0->>'quantity' <> '8.000000' THEN
+        RAISE EXCEPTION 'Expected one active reservation of 8, got %', res;
+    END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+BEGIN
+    IF (SELECT reserved_qty FROM operational_capacity WHERE id = '60000000-0000-4000-8000-000000000001') <> 8 THEN
+        RAISE EXCEPTION 'Rejected reservations left partial writes';
+    END IF;
+END $$;
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    group_text text;
+BEGIN
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'list');
+    group_text := res->'data'->0->>'groupId';
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'release',
+        jsonb_build_object('groupId', group_text), 'cap-req-11');
+    IF (res->'data'->>'released')::int <> 1 THEN RAISE EXCEPTION 'Release failed: %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000001', 'release',
+        jsonb_build_object('groupId', group_text), 'cap-req-12');
+    IF res->>'code' <> 'RESERVATION_NOT_FOUND' THEN RAISE EXCEPTION 'Double release accepted: %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-capacity-session', '20000000-0000-4000-8000-000000000002', 'list');
+    IF res->>'code' <> 'WORKSPACE_NOT_FOUND' AND jsonb_array_length(res->'data') <> 0 THEN
+        RAISE EXCEPTION 'Tenant B exposed capacity reservations: %', res;
+    END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+BEGIN
+    IF (SELECT reserved_qty FROM operational_capacity WHERE id = '60000000-0000-4000-8000-000000000001') <> 0 THEN
+        RAISE EXCEPTION 'Release did not restore reserved capacity';
+    END IF;
+    IF (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'capacity.linked') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'capacity.verified') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'capacity.reserved') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'capacity.released') <> 1 THEN
+        RAISE EXCEPTION 'Unexpected capacity audit trail';
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT capacity_ops_check;
+
 ROLLBACK;

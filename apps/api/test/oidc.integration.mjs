@@ -1120,6 +1120,45 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     404,
   );
 
+  const capacityOps = (cookie, csrf, payload) =>
+    app.inject({
+      method: payload ? "POST" : "GET",
+      url: workspaces + "/" + workspaceId + "/capacity/operations",
+      headers: payload ? { cookie, origin, "x-csrf-token": csrf } : { cookie },
+      payload,
+    });
+  assert.equal(
+    (
+      await app.inject({
+        method: "GET",
+        url: workspaces + "/" + workspaceId + "/capacity/operations",
+      })
+    ).statusCode,
+    401,
+  );
+  assert.deepEqual((await capacityOps(rotatedCookie)).json(), { data: [] });
+  assert.equal(
+    (
+      await capacityOps(rotatedCookie, signedIn.csrfToken, {
+        operation: "release",
+        groupId: "70000000-0000-4000-8000-000000000001",
+      })
+    ).json().code,
+    "RESERVATION_NOT_FOUND",
+  );
+  assert.equal(
+    (
+      await capacityOps(rotatedCookie, signedIn.csrfToken, {
+        operation: "bogus",
+      })
+    ).statusCode,
+    422,
+  );
+  assert.equal(
+    (await capacityOps(secondCookie, secondSession.csrfToken)).statusCode,
+    404,
+  );
+
   await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [
     workspaceId,
   ]);

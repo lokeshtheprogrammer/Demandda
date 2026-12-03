@@ -1393,4 +1393,134 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT engagement_check;
 
+-- S6 data requests: owner and admin only, cooling-off before erasure, revocation on
+-- filing, cancellation, cross-tenant isolation, RLS and append-only audit.
+SAVEPOINT privacy_check;
+RESET ROLE;
+INSERT INTO user_account (id, oidc_issuer, oidc_subject)
+VALUES ('10000000-0000-4000-8000-000000000012', 'https://identity.example.invalid', 'synthetic-privacy-reviewer')
+ON CONFLICT DO NOTHING;
+INSERT INTO tenant_member (id, tenant_id, user_id, role, status)
+VALUES ('30000000-0000-4000-8000-000000000013', '20000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000012', 'REVIEWER', 'ACTIVE')
+ON CONFLICT DO NOTHING;
+INSERT INTO identity_session (token_hash, user_id, expires_at) VALUES
+('synthetic-privacy-owner', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour'),
+('synthetic-privacy-reviewer', '10000000-0000-4000-8000-000000000012', now() + interval '1 hour');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    owner_tok text := 'synthetic-privacy-owner';
+    reviewer_tok text := 'synthetic-privacy-reviewer';
+    ws_a uuid := '20000000-0000-4000-8000-000000000001';
+    ws_b uuid := '20000000-0000-4000-8000-000000000002';
+    res jsonb;
+    v_req text;
+    v_count bigint;
+BEGIN
+    res := public.workspace_data_requests('synthetic-forged', ws_a, 'list', NULL, NULL);
+    IF res->>'code' <> 'UNAUTHENTICATED' THEN RAISE EXCEPTION 'Forged session accepted: %', res; END IF;
+
+    res := public.workspace_data_requests(reviewer_tok, ws_a, 'list', NULL, NULL);
+    IF res->>'code' <> 'PRIVACY_FORBIDDEN' THEN RAISE EXCEPTION 'Reviewer read privacy requests: %', res; END IF;
+
+    res := public.workspace_data_requests(reviewer_tok, ws_a, 'request_export', NULL, 'priv-r0');
+    IF res->>'code' <> 'PRIVACY_FORBIDDEN' THEN RAISE EXCEPTION 'Reviewer exported data: %', res; END IF;
+
+    res := public.workspace_data_requests(owner_tok, ws_a, 'request_export', NULL, NULL);
+    IF res->>'code' <> 'INVALID_PRIVACY_REQUEST' THEN RAISE EXCEPTION 'Export without audit id accepted: %', res; END IF;
+
+    res := public.workspace_data_requests(owner_tok, ws_a, 'request_export', NULL, 'priv-1');
+    IF res->'data'->>'requestId' IS NULL OR NOT (res->'data'->'export' ? 'leads') THEN
+        RAISE EXCEPTION 'Export not produced: %', res;
+    END IF;
+
+    res := public.workspace_data_requests(reviewer_tok, ws_b, 'list', NULL, NULL);
+    IF res->>'code' <> 'WORKSPACE_NOT_FOUND' THEN RAISE EXCEPTION 'Cross-tenant privacy read: %', res; END IF;
+
+    res := public.workspace_data_requests(owner_tok, ws_a, 'request_delete', NULL, 'priv-2');
+    v_req := res->'data'->>'requestId';
+    IF v_req IS NULL OR res->'data'->>'scheduledFor' IS NULL THEN RAISE EXCEPTION 'Deletion not scheduled: %', res; END IF;
+
+    res := public.workspace_data_requests(owner_tok, ws_a, 'request_delete', NULL, 'priv-3');
+    IF res->>'code' <> 'DELETE_ALREADY_SCHEDULED' THEN RAISE EXCEPTION 'Second deletion scheduled: %', res; END IF;
+
+    res := public.workspace_data_requests(owner_tok, ws_a, 'execute_delete',
+        jsonb_build_object('requestId', v_req), 'priv-4');
+    IF res->>'code' <> 'DELETE_COOLING_OFF' THEN RAISE EXCEPTION 'Deletion ran before cooling-off: %', res; END IF;
+
+    res := public.workspace_data_requests(owner_tok, ws_a, 'cancel_request',
+        jsonb_build_object('requestId', v_req), 'priv-5');
+    IF res->'data'->>'requestId' <> v_req THEN RAISE EXCEPTION 'Cancel failed: %', res; END IF;
+
+    res := public.workspace_data_requests(owner_tok, ws_a, 'cancel_request',
+        jsonb_build_object('requestId', v_req), 'priv-6');
+    IF res->>'code' <> 'DATA_REQUEST_NOT_OPEN' THEN RAISE EXCEPTION 'Cancelled request cancelled again: %', res; END IF;
+
+    res := public.workspace_data_requests(owner_tok, ws_a, 'request_delete', NULL, 'priv-7');
+    v_req := res->'data'->>'requestId';
+    IF v_req IS NULL THEN RAISE EXCEPTION 'Deletion not rescheduled after cancel: %', res; END IF;
+
+    BEGIN
+        SELECT count(*) INTO v_count FROM data_request;
+        RAISE EXCEPTION 'Identity role read data_request directly';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        UPDATE data_request SET status = 'COMPLETED' WHERE tenant_id = ws_a;
+        RAISE EXCEPTION 'Identity role updated data_request';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        DELETE FROM data_request WHERE tenant_id = ws_a;
+        RAISE EXCEPTION 'Identity role deleted data_request';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END $$;
+-- Time travel for the test only: the scheduled deletion becomes due.
+RESET ROLE;
+UPDATE data_request SET scheduled_for = now() - interval '1 minute'
+WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND status = 'SCHEDULED';
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    owner_tok text := 'synthetic-privacy-owner';
+    reviewer_tok text := 'synthetic-privacy-reviewer';
+    ws_a uuid := '20000000-0000-4000-8000-000000000001';
+    v_req text;
+    res jsonb;
+BEGIN
+    SELECT id::text INTO v_req FROM public.data_request
+    WHERE tenant_id = ws_a AND kind = 'DELETE' AND status = 'SCHEDULED';
+    IF v_req IS NULL THEN RAISE EXCEPTION 'No scheduled deletion to execute'; END IF;
+
+    res := public.workspace_data_requests(reviewer_tok, ws_a, 'execute_delete',
+        jsonb_build_object('requestId', v_req), 'priv-8');
+    IF res->>'code' <> 'PRIVACY_FORBIDDEN' THEN RAISE EXCEPTION 'Reviewer executed deletion: %', res; END IF;
+
+    res := public.workspace_data_requests(owner_tok, ws_a, 'execute_delete',
+        jsonb_build_object('requestId', v_req), 'priv-9');
+    IF res->'data'->'report'->'retained'->>'basis' <> 'APPEND_ONLY_LEGAL_RECORD' THEN
+        RAISE EXCEPTION 'Deletion report missing retention basis: %', res;
+    END IF;
+END $$;
+-- Verify the persisted effects of filing and executing deletion.
+RESET ROLE;
+DO $$
+DECLARE
+    ws_a uuid := '20000000-0000-4000-8000-000000000001';
+    v_count bigint;
+BEGIN
+    SELECT count(*) INTO v_count FROM engagement_kill_switch WHERE tenant_id = ws_a AND engaged;
+    IF v_count = 0 THEN RAISE EXCEPTION 'Deletion did not engage the kill switch'; END IF;
+    SELECT count(*) INTO v_count FROM connector_config WHERE tenant_id = ws_a AND enabled;
+    IF v_count <> 0 THEN RAISE EXCEPTION 'Deletion left a connector enabled'; END IF;
+    SELECT count(*) INTO v_count FROM audit_event
+    WHERE tenant_id = ws_a AND action LIKE 'privacy.%' AND request_id IN ('priv-1', 'priv-2', 'priv-5', 'priv-7', 'priv-9');
+    IF v_count <> 5 THEN RAISE EXCEPTION 'Privacy audit rows missing: %', v_count; END IF;
+END $$;
+ROLLBACK TO SAVEPOINT privacy_check;
+
 ROLLBACK;

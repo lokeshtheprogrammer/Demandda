@@ -1567,6 +1567,68 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   assert.equal(engSnapshot.drafts.length, 1);
   assert.match(engSnapshot.drafts[0].envelopeSha256, /^[0-9a-f]{64}$/);
 
+  // S6 data requests: auth, CSRF, validation, export, deletion scheduling and cancel.
+  const privacy = (cookie, csrf, payload) =>
+    app.inject({
+      method: payload ? "POST" : "GET",
+      url: workspaces + "/" + workspaceId + "/privacy",
+      headers: payload ? { cookie, origin, "x-csrf-token": csrf } : { cookie },
+      payload,
+    });
+  assert.equal(
+    (
+      await app.inject({
+        method: "GET",
+        url: workspaces + "/" + workspaceId + "/privacy",
+      })
+    ).statusCode,
+    401,
+  );
+  const privacyForged = await privacy(rotatedCookie, "forged-token", {
+    operation: "request_export",
+  });
+  assert.equal(privacyForged.statusCode, 403);
+  assert.equal(privacyForged.json().code, "CSRF_REJECTED");
+  const privacyInvalid = await privacy(rotatedCookie, signedIn.csrfToken, {
+    operation: "execute_delete",
+    requestId: "not-a-uuid",
+  });
+  assert.equal(privacyInvalid.statusCode, 422);
+  const privacyExport = await privacy(rotatedCookie, signedIn.csrfToken, {
+    operation: "request_export",
+  });
+  assert.equal(privacyExport.statusCode, 200);
+  assert.ok(Array.isArray(privacyExport.json().data.export.leads));
+  const privacyDelete = await privacy(rotatedCookie, signedIn.csrfToken, {
+    operation: "request_delete",
+  });
+  assert.equal(privacyDelete.statusCode, 201);
+  const deletionId = privacyDelete.json().data.requestId;
+  assert.match(privacyDelete.json().data.scheduledFor, /^\d{4}-\d{2}-\d{2}/);
+  const privacyRepeat = await privacy(rotatedCookie, signedIn.csrfToken, {
+    operation: "request_delete",
+  });
+  assert.equal(privacyRepeat.statusCode, 409);
+  assert.equal(privacyRepeat.json().code, "DELETE_ALREADY_SCHEDULED");
+  const privacyEarly = await privacy(rotatedCookie, signedIn.csrfToken, {
+    operation: "execute_delete",
+    requestId: deletionId,
+  });
+  assert.equal(privacyEarly.statusCode, 409);
+  assert.equal(privacyEarly.json().code, "DELETE_COOLING_OFF");
+  const privacyCancel = await privacy(rotatedCookie, signedIn.csrfToken, {
+    operation: "cancel_request",
+    requestId: deletionId,
+  });
+  assert.equal(privacyCancel.statusCode, 200);
+  const privacyList = (await privacy(rotatedCookie)).json().data.requests;
+  assert.ok(
+    privacyList.some((r) => r.kind === "EXPORT" && r.status === "COMPLETED"),
+  );
+  assert.ok(
+    privacyList.some((r) => r.id === deletionId && r.status === "CANCELLED"),
+  );
+
   const ai = (cookie, csrf, payload) =>
     app.inject({
       method: payload ? "POST" : "GET",

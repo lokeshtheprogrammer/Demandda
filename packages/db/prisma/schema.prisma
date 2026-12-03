@@ -134,6 +134,7 @@ model Tenant {
   approvalReviews          ApprovalReview[]
   dispatchAuthorizations   DispatchAuthorization[]
   outboxEvents             OutboxEvent[]
+  dataRequests DataRequest[]
 
   @@map("tenant")
 }
@@ -244,6 +245,8 @@ model TenantMember {
   user            UserAccount  @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   audit           AuditEvent[]
   issuedInvitations TenantInvitation[]
+
+  dataRequests DataRequest[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -1006,4 +1009,23 @@ model RecurringSchedule {
   @@unique([tenantId, id])
   @@index([tenantId, nextRunAt], map: "recurring_schedule_tenant_id_next_run_at_idx")
   @@map("recurring_schedule")
+}
+
+model DataRequest {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  kind         String    @db.VarChar(16)
+  status       String    @db.VarChar(16)
+  requestedBy  String    @map("requested_by") @db.Uuid
+  scheduledFor DateTime? @map("scheduled_for") @db.Timestamptz
+  completedAt  DateTime? @map("completed_at") @db.Timestamptz
+  cancelledAt  DateTime? @map("cancelled_at") @db.Timestamptz
+  report       Json      @default("{}")
+  createdAt    DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime  @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  requester    TenantMember @relation(fields: [tenantId, requestedBy], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@map("data_request")
 }

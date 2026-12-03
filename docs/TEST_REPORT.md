@@ -90,3 +90,15 @@ Fresh PostgreSQL applied all ten migrations for the capacity revision. The signe
 Both hosted jobs passed for the initial capacity commit `63eaf1164463e0eda414aa0b61157fb1602bd04c`. [Capacity CI](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/46564283729)
 
 The withdrawal revision passed all eleven fresh migrations locally, the signed OIDC/PostgreSQL suite, the authenticated browser journey, and the tenant-boundary SQL suite. The tests verified withdrawal, safe replacement, revision persistence, denial across tenants, and rejection when capacity has a reservation. Prisma reported no schema drift.
+
+## S2 Slice 1 economics verification
+
+Hosted CI passed at `ef288fc` (run `47052704948`): format, lint, database validation and generation, migration deploy, security SQL, the OIDC integration suite, the Prisma drift check, typecheck, unit tests, build, public E2E, the authenticated browser journey and the Compose smoke test.
+
+| Evidence                                         | Coverage                                                                                                                                                                                                      |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/security/tenant-boundary.sql`             | Economics record, overlap rejection, fractional-money and out-of-range basis-point rejection, missing audit request id, supersede, tenant isolation of list and snapshots, and audit and snapshot row counts. |
+| `apps/api/test/oidc.integration.mjs`             | Unauthenticated 401, CSRF 403, invalid body 422, record 201 with a 64-character hash, overlap 409, list and snapshot reads, audit action counts, and revoked-member 404.                                      |
+| `apps/web/test/authenticated/workspaces.spec.ts` | Record through the browser, exact micro-unit display, snapshot entry, and visible overlap alert.                                                                                                              |
+
+Known gap: the API does not import `packages/domain`, so the economics rules are enforced in SQL and in the route's shape checks rather than through the shared TypeScript validator.

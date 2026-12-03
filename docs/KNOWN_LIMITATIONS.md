@@ -1,7 +1,7 @@
 # Known limitations
 
-- The production identity provider still needs its live issuer, client credentials and approved secret configuration. Website ingestion uses the SSRF-safe fetcher and tenant-scoped knowledge functions, but this wiring is pending hosted verification; unavailable or unsupported sources are not indexed.
-- Discover now gates a match when the requester supplies an offering quantity and complete window. Demand-window persistence, automatic re-scoring after Twin/signal changes, capability-to-capacity mapping, and the full UI history for revised scoring remain incomplete.
+- The production identity provider still needs its live issuer, client credentials and approved secret configuration. T-13 website ingestion and the pgvector hybrid-search migration passed hosted CI run `47171746767`; live ingestion of a reachable public site still depends on an available source.
+- Discover gates a match when the requester supplies an offering quantity and complete window; this passed hosted PostgreSQL and browser checks at run `47171746767`. Demand-window persistence, automatic re-scoring after Twin/signal changes, capability-to-capacity mapping, and full UI history for revised scoring remain incomplete.
 - The BullMQ runtime still lacks PostgreSQL-backed queue handlers, a Postgres fence-token lease store, the goal-level scheduler loop, and chat/task-progress SSE. Run-bearing jobs therefore fail closed; the chat proposal flow remains incomplete.
 - PostgreSQL 16 migrations and SQL checks ran in a disposable native cluster. Docker is unavailable on the current Windows host, so local Compose startup is unverified. The hosted Compose application smoke check passed on the first continuation revision. See the test report for the exact commit and run. The optional MinIO profile requires a locally supplied image.
 - NRITAX.AI is designated as the first integration. Its live activation requires the approved endpoint contract and credentials.

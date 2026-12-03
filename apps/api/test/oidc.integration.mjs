@@ -1159,6 +1159,40 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     404,
   );
 
+  const twinRecords = (cookie, csrf, entity, payload) =>
+    app.inject({
+      method: payload ? "POST" : "GET",
+      url: workspaces + "/" + workspaceId + "/twin/records/" + entity,
+      headers: payload ? { cookie, origin, "x-csrf-token": csrf } : { cookie },
+      payload,
+    });
+  assert.equal(
+    (await twinRecords(rotatedCookie, undefined, "unknown")).statusCode,
+    422,
+  );
+  assert.deepEqual(
+    (await twinRecords(rotatedCookie, undefined, "capability")).json(),
+    { data: [] },
+  );
+  assert.equal(
+    (
+      await twinRecords(rotatedCookie, signedIn.csrfToken, "capability", {
+        operation: "create",
+        name: "Route check",
+      })
+    ).statusCode,
+    201,
+  );
+  assert.equal(
+    (
+      await twinRecords(secondCookie, secondSession.csrfToken, "capability", {
+        operation: "create",
+        name: "Revoked member",
+      })
+    ).statusCode,
+    404,
+  );
+
   await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [
     workspaceId,
   ]);

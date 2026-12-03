@@ -185,6 +185,12 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     page.getByRole("alert").filter({ hasText: "overlaps" }),
   ).toBeVisible();
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
+  await page.getByRole("link", { name: "View business twin" }).click();
+  await page.getByLabel("Capability name").fill("Cold chain");
+  await page.getByLabel("Category").fill("Logistics");
+  await page.getByRole("button", { name: "Save capability" }).click();
+  await expect(page.getByRole("heading", { name: "Cold chain" })).toBeVisible();
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page.getByRole("link", { name: "Workspace settings" }).click();
   await page.getByLabel("Retention days").fill("90");
   await page.getByRole("button", { name: "Save settings" }).click();

@@ -103,6 +103,9 @@ model Tenant {
   economics       BusinessEconomics[]
   economicsSnapshots BusinessStateSnapshot[]
   capacityReservations CapacityReservation[]
+  businessCapabilities BusinessCapability[]
+  customerPersonas     CustomerPersona[]
+  evidenceRecords      EvidenceRecord[]
 
   @@map("tenant")
 }
@@ -425,4 +428,54 @@ model CapacityReservation {
   @@unique([tenantId, id])
   @@index([tenantId, groupId])
   @@map("capacity_reservation")
+}
+
+model BusinessCapability {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  name              String    @db.VarChar(100)
+  description       String?   @db.VarChar(1000)
+  category          String?   @db.VarChar(100)
+  verificationState String    @default("DECLARED") @map("verification_state")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  archivedAt        DateTime? @map("archived_at") @db.Timestamptz
+  tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@map("business_capability")
+}
+
+model CustomerPersona {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  name            String    @db.VarChar(100)
+  segment         String?   @db.VarChar(100)
+  painPoints      String?   @map("pain_points") @db.VarChar(2000)
+  buyingTriggers  String?   @map("buying_triggers") @db.VarChar(2000)
+  channelsJson    Json      @default("[]") @map("channels_json")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz
+  tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@map("customer_persona")
+}
+
+model EvidenceRecord {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  subjectKind     String   @map("subject_kind")
+  subjectId       String   @map("subject_id") @db.Uuid
+  claim           String   @db.VarChar(500)
+  sourceKind      String   @map("source_kind") @db.VarChar(32)
+  sourceReference String?  @map("source_reference") @db.VarChar(2048)
+  observedAt      DateTime @default(now()) @map("observed_at") @db.Timestamptz
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, subjectKind, subjectId], map: "evidence_record_tenant_id_subject_idx")
+  @@map("evidence_record")
 }

@@ -400,4 +400,72 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT capacity_ops_check;
 
+SAVEPOINT twin_check;
+RESET ROLE;
+INSERT INTO identity_session (token_hash, user_id, expires_at)
+VALUES ('synthetic-twin-session', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    capability_id text;
+BEGIN
+    res := public.workspace_business_twin('synthetic-twin-session', '20000000-0000-4000-8000-000000000001', 'capability', 'create',
+        '{"name":"Cold chain","category":"Logistics"}'::jsonb, 'twin-req-1');
+    capability_id := res->'data'->>'id';
+    IF capability_id IS NULL THEN RAISE EXCEPTION 'Expected capability id, got %', res; END IF;
+
+    res := public.workspace_business_twin('synthetic-twin-session', '20000000-0000-4000-8000-000000000001', 'capability', 'create',
+        '{"name":"Cold chain"}'::jsonb, 'twin-req-2');
+    IF res->>'code' <> 'TWIN_EXISTS' THEN RAISE EXCEPTION 'Duplicate capability accepted: %', res; END IF;
+
+    res := public.workspace_business_twin('synthetic-twin-session', '20000000-0000-4000-8000-000000000001', 'capability', 'create',
+        '{"name":"a"}'::jsonb, 'twin-req-3');
+    IF res->>'code' <> 'INVALID_TWIN' THEN RAISE EXCEPTION 'Short name accepted: %', res; END IF;
+
+    res := public.workspace_business_twin('synthetic-twin-session', '20000000-0000-4000-8000-000000000001', 'persona', 'create',
+        '{"name":"Procurement lead","channels":["email","phone"]}'::jsonb, 'twin-req-4');
+    IF res->'data'->>'id' IS NULL THEN RAISE EXCEPTION 'Persona create failed: %', res; END IF;
+
+    res := public.workspace_business_twin('synthetic-twin-session', '20000000-0000-4000-8000-000000000001', 'persona', 'create',
+        '{"name":"Too many channels","channels":["1","2","3","4","5","6","7","8","9","10","11"]}'::jsonb, 'twin-req-5');
+    IF res->>'code' <> 'INVALID_TWIN' THEN RAISE EXCEPTION 'Excess channels accepted: %', res; END IF;
+
+    res := public.workspace_business_twin('synthetic-twin-session', '20000000-0000-4000-8000-000000000001', 'evidence', 'create',
+        jsonb_build_object('subjectKind', 'CAPABILITY', 'subjectId', capability_id, 'claim', 'Invoice confirms cold storage',
+            'sourceKind', 'DOCUMENT', 'sourceReference', 'invoice-42'), 'twin-req-6');
+    IF res->'data'->>'id' IS NULL THEN RAISE EXCEPTION 'Evidence create failed: %', res; END IF;
+
+    res := public.workspace_business_twin('synthetic-twin-session', '20000000-0000-4000-8000-000000000001', 'evidence', 'create',
+        '{"subjectKind":"CAPABILITY","subjectId":"90000000-0000-4000-8000-000000000009","claim":"Unknown subject","sourceKind":"MANUAL"}'::jsonb, 'twin-req-7');
+    IF res->>'code' <> 'SUBJECT_NOT_FOUND' THEN RAISE EXCEPTION 'Foreign subject accepted: %', res; END IF;
+
+    res := public.workspace_business_twin('synthetic-twin-session', '20000000-0000-4000-8000-000000000001', 'evidence', 'create',
+        '{"subjectKind":"FACT","subjectId":"90000000-0000-4000-8000-000000000009","claim":"Bad kind","sourceKind":"MANUAL"}'::jsonb, 'twin-req-8');
+    IF res->>'code' <> 'INVALID_TWIN' THEN RAISE EXCEPTION 'Invalid subject kind accepted: %', res; END IF;
+
+    res := public.workspace_business_twin('synthetic-twin-session', '20000000-0000-4000-8000-000000000001', 'capability', 'archive',
+        jsonb_build_object('id', capability_id), 'twin-req-9');
+    IF res->'data'->>'archived' <> 'true' THEN RAISE EXCEPTION 'Archive failed: %', res; END IF;
+
+    res := public.workspace_business_twin('synthetic-twin-session', '20000000-0000-4000-8000-000000000001', 'capability', 'list');
+    IF jsonb_array_length(res->'data') <> 0 THEN RAISE EXCEPTION 'Archived capability still listed: %', res; END IF;
+
+    res := public.workspace_business_twin('synthetic-twin-session', '20000000-0000-4000-8000-000000000002', 'persona', 'list');
+    IF jsonb_array_length(res->'data') <> 0 THEN RAISE EXCEPTION 'Tenant B exposed personas: %', res; END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'capability.declared') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'capability.archived') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'persona.declared') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'evidence.recorded') <> 1 THEN
+        RAISE EXCEPTION 'Unexpected twin audit trail';
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT twin_check;
+
 ROLLBACK;

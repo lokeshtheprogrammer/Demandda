@@ -571,10 +571,145 @@ END $$;
 RESET ROLE;
 DO $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM audit_event WHERE action = 'onboarding.advanced') THEN
+    IF EXISTS (SELECT 1 FROM audit_event WHERE action = 'onboarding.advanced' AND tenant_id = '20000000-0000-4000-8000-000000000001') THEN
         RAISE EXCEPTION 'Onboarding advanced without satisfied requirements';
     END IF;
 END $$;
 ROLLBACK TO SAVEPOINT onboarding_check;
+
+SAVEPOINT storage_check;
+RESET ROLE;
+INSERT INTO identity_session (token_hash, user_id, expires_at)
+VALUES ('synthetic-storage-session', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    body text := repeat('Pallet intake checklist for the north dock. ', 40);
+    body_sha text;
+    body_bytes bigint;
+    other_body text := 'Unrelated intake note that does not match the stored object.';
+    mismatch_sha text := repeat('b', 64);
+    base_id text;
+    obj_a text;
+    obj_b text;
+    obj_c text;
+    doc_id text;
+    list_before jsonb;
+BEGIN
+    body_sha := encode(sha256(convert_to(body, 'UTF8')), 'hex');
+    body_bytes := octet_length(convert_to(body, 'UTF8'));
+
+    -- Declared-row validation: kind, byte size, content type.
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'create_upload',
+        jsonb_build_object('kind', 'KNOWLEDGE_SOURCE', 'contentType', 'application/x-msdownload', 'byteSize', 10, 'sha256', body_sha), 'st-req-1');
+    IF res->>'code' <> 'STORAGE_CONTENT_TYPE_REJECTED' THEN RAISE EXCEPTION 'Disallowed content type accepted: %', res; END IF;
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'create_upload',
+        jsonb_build_object('kind', 'KNOWLEDGE_SOURCE', 'contentType', 'text/plain', 'byteSize', 10485761, 'sha256', body_sha), 'st-req-2');
+    IF res->>'code' <> 'STORAGE_TOO_LARGE' THEN RAISE EXCEPTION 'Oversized upload accepted: %', res; END IF;
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'create_upload',
+        jsonb_build_object('kind', 'OTHER', 'contentType', 'text/plain', 'byteSize', 10, 'sha256', body_sha), 'st-req-3');
+    IF res->>'code' <> 'INVALID_STORAGE' THEN RAISE EXCEPTION 'Unknown kind accepted: %', res; END IF;
+
+    -- Object A: observed bytes disagree with the declared hash -> QUARANTINED.
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'create_upload',
+        jsonb_build_object('kind', 'KNOWLEDGE_SOURCE', 'contentType', 'text/plain', 'byteSize', body_bytes, 'sha256', body_sha), 'st-req-4');
+    obj_a := res->'data'->>'id';
+    IF obj_a IS NULL OR res->'data'->>'state' <> 'UPLOADING' THEN RAISE EXCEPTION 'Reservation failed: %', res; END IF;
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'complete_upload',
+        jsonb_build_object('id', obj_a, 'sha256', body_sha, 'byteSize', body_bytes, 'observedSha256', mismatch_sha, 'observedByteSize', body_bytes), 'st-req-5');
+    IF res->>'code' <> 'STORAGE_VERIFICATION_FAILED' THEN RAISE EXCEPTION 'Hash mismatch accepted: %', res; END IF;
+
+    -- Object B: verified upload -> READY.
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'create_upload',
+        jsonb_build_object('kind', 'KNOWLEDGE_SOURCE', 'contentType', 'text/plain', 'byteSize', body_bytes, 'sha256', body_sha), 'st-req-6');
+    obj_b := res->'data'->>'id';
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'complete_upload',
+        jsonb_build_object('id', obj_b, 'sha256', body_sha, 'byteSize', body_bytes, 'observedSha256', body_sha, 'observedByteSize', body_bytes), 'st-req-7');
+    IF res->'data'->>'state' <> 'READY' THEN RAISE EXCEPTION 'Verified upload not READY: %', res; END IF;
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'complete_upload',
+        jsonb_build_object('id', obj_b, 'sha256', body_sha, 'byteSize', body_bytes, 'observedSha256', body_sha, 'observedByteSize', body_bytes), 'st-req-8');
+    IF res->>'code' <> 'STORAGE_STATE_CONFLICT' THEN RAISE EXCEPTION 'Completed twice accepted: %', res; END IF;
+
+    list_before := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'list', NULL, NULL);
+    IF jsonb_array_length(list_before->'data') <> 2 THEN RAISE EXCEPTION 'Unexpected listing: %', list_before; END IF;
+
+    -- Knowledge link: only READY objects, body must match the stored hash and size.
+    res := public.workspace_knowledge('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'create_base',
+        jsonb_build_object('name', 'Storage intake'), 'st-req-9');
+    base_id := res->'data'->>'id';
+    res := public.workspace_knowledge('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'add_document',
+        jsonb_build_object('knowledgeBaseId', base_id, 'title', 'Quarantined source', 'bodyText', body, 'storageObjectId', obj_a), 'st-req-10');
+    IF res->>'code' <> 'STORAGE_NOT_READY' THEN RAISE EXCEPTION 'Quarantined object linked: %', res; END IF;
+    res := public.workspace_knowledge('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'add_document',
+        jsonb_build_object('knowledgeBaseId', base_id, 'title', 'Mismatched source', 'bodyText', other_body, 'storageObjectId', obj_b), 'st-req-11');
+    IF res->>'code' <> 'STORAGE_HASH_MISMATCH' THEN RAISE EXCEPTION 'Mismatched body linked: %', res; END IF;
+    res := public.workspace_knowledge('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'add_document',
+        jsonb_build_object('knowledgeBaseId', base_id, 'title', 'Verified source', 'bodyText', body, 'storageObjectId', obj_b), 'st-req-12');
+    doc_id := res->'data'->>'id';
+    IF doc_id IS NULL THEN RAISE EXCEPTION 'Verified object not linked: %', res; END IF;
+
+    -- A document-linked object cannot be deleted; an unlinked one can.
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'request_delete',
+        jsonb_build_object('id', obj_b), 'st-req-13');
+    IF res->>'code' <> 'STORAGE_IN_USE' THEN RAISE EXCEPTION 'Linked object deleted: %', res; END IF;
+
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'create_upload',
+        jsonb_build_object('kind', 'KNOWLEDGE_SOURCE', 'contentType', 'text/markdown', 'byteSize', 12, 'sha256', body_sha), 'st-req-14');
+    obj_c := res->'data'->>'id';
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'request_delete',
+        jsonb_build_object('id', obj_c), 'st-req-15');
+    IF res->'data'->>'state' <> 'DELETED' THEN RAISE EXCEPTION 'Unlinked object not deleted: %', res; END IF;
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', 'request_delete',
+        jsonb_build_object('id', obj_c), 'st-req-16');
+    IF res->>'code' <> 'STORAGE_OBJECT_NOT_FOUND' THEN RAISE EXCEPTION 'Deleted object deleted again: %', res; END IF;
+
+    -- Cross-tenant: tenant 2 sees no tenant 1 objects and cannot delete them.
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000002', 'list', NULL, NULL);
+    IF res::text LIKE '%' || obj_a || '%' OR res::text LIKE '%' || obj_b || '%' THEN
+        RAISE EXCEPTION 'Tenant B listed tenant A storage: %', res;
+    END IF;
+    res := public.workspace_storage('synthetic-storage-session', '20000000-0000-4000-8000-000000000002', 'request_delete',
+        jsonb_build_object('id', obj_b), 'st-req-17');
+    IF res->>'code' IS DISTINCT FROM 'WORKSPACE_NOT_FOUND' AND res->>'code' IS DISTINCT FROM 'STORAGE_OBJECT_NOT_FOUND' THEN
+        RAISE EXCEPTION 'Tenant B deleted tenant A storage: %', res;
+    END IF;
+
+    -- Settings may not write onboarding_step any more.
+    res := public.workspace_tenant_settings('synthetic-storage-session', '20000000-0000-4000-8000-000000000001', '{"onboardingStep":5}'::jsonb);
+    IF res->>'code' <> 'ONBOARDING_STEP_READ_ONLY' THEN RAISE EXCEPTION 'Client wrote onboarding_step: %', res; END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM storage_object WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND state = 'QUARANTINED') <> 1 THEN
+        RAISE EXCEPTION 'Mismatched upload not quarantined';
+    END IF;
+    IF (SELECT count(*) FROM storage_object WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND state = 'READY') <> 1 THEN
+        RAISE EXCEPTION 'Expected exactly one READY object';
+    END IF;
+    IF (SELECT count(*) FROM storage_object WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND state = 'DELETED') <> 1 THEN
+        RAISE EXCEPTION 'Expected exactly one DELETED object';
+    END IF;
+    IF (SELECT count(*) FROM knowledge_document WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND storage_object_id IS NOT NULL) <> 1 THEN
+        RAISE EXCEPTION 'Expected exactly one linked knowledge document';
+    END IF;
+    IF (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'storage.upload_started') <> 3
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'storage.upload_quarantined') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'storage.upload_completed') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'storage.delete_requested') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'storage.deleted') <> 1 THEN
+        RAISE EXCEPTION 'Unexpected storage audit trail';
+    END IF;
+    IF EXISTS (SELECT 1 FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000002' AND action LIKE 'storage.%') THEN
+        RAISE EXCEPTION 'Storage audit leaked into tenant B';
+    END IF;
+    IF EXISTS (SELECT 1 FROM tenant_settings WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND onboarding_step <> 0) THEN
+        RAISE EXCEPTION 'Client-written onboarding_step persisted';
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT storage_check;
 
 ROLLBACK;

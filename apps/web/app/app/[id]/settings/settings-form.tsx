@@ -27,7 +27,6 @@ export function SettingsForm({
     const d = new FormData(e.currentTarget);
     const retention = String(d.get("retentionDays") ?? "");
     const body = {
-      onboardingStep: Number(d.get("onboardingStep")),
       retentionDays: retention ? Number(retention) : null,
       notifications: {
         productUpdates: d.get("productUpdates") === "on",
@@ -55,16 +54,10 @@ export function SettingsForm({
   }
   return (
     <form className="profile-form" onSubmit={save}>
-      <label>
-        Onboarding step
-        <select name="onboardingStep" defaultValue={initial.onboardingStep}>
-          {[0, 1, 2, 3, 4, 5].map((x) => (
-            <option key={x} value={x}>
-              {x}
-            </option>
-          ))}
-        </select>
-      </label>
+      <p>
+        Onboarding step {initial.onboardingStep} of 5. Progress is recorded by
+        the onboarding wizard as each step&apos;s data is completed.
+      </p>
       <label>
         Retention days
         <input

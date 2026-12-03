@@ -13,6 +13,8 @@ const errors = {
   INVALID_KNOWLEDGE: 422,
   KNOWLEDGE_EXISTS: 409,
   KNOWLEDGE_BASE_NOT_FOUND: 404,
+  STORAGE_NOT_READY: 409,
+  STORAGE_HASH_MISMATCH: 422,
 } as const;
 
 type Operation = (typeof operations)[number];

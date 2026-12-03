@@ -21,17 +21,15 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     await expect(page.getByRole("heading", { name })).toBeVisible();
   }
 
-  await create("Nursery test workspace", "nursery-" + fixture);
+  // Names carry the per-run fixture so the switch below can only match the
+  // workspace this run created, not one left behind by an earlier run.
+  const nursery = "Nursery test workspace " + fixture;
+  await create(nursery, "nursery-" + fixture);
   await page.getByRole("link", { name: "Workspaces" }).first().click();
-  await create("Advisory test workspace", "advisory-" + fixture);
+  await create("Advisory test workspace " + fixture, "advisory-" + fixture);
   await page.getByRole("link", { name: "Workspaces" }).first().click();
-  await page
-    .getByRole("link", { name: "Nursery test workspace", exact: true })
-    .first()
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Nursery test workspace" }),
-  ).toBeVisible();
+  await page.getByRole("link", { name: nursery, exact: true }).first().click();
+  await expect(page.getByRole("heading", { name: nursery })).toBeVisible();
 
   await expect(page.getByRole("link", { name: "Sign in" })).toHaveCount(0);
   const theme = page.getByRole("combobox", { name: "Theme" });
@@ -62,9 +60,7 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   const workspaceUrl = page.url();
   for (const width of [360, 390, 768, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect(
-      page.getByRole("heading", { name: "Nursery test workspace" }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: nursery })).toBeVisible();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(width);
@@ -215,6 +211,26 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await expect(
     page.getByRole("heading", { name: documentTitle }).first(),
   ).toBeVisible();
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
+  await page.getByRole("link", { name: "View storage" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Storage", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("No files yet.")).toBeVisible();
+  // CI runs without S3: the presign is refused and the page reports it
+  // instead of claiming the file was stored.
+  await page
+    .getByLabel("Plain text or Markdown file (up to 10 MB)")
+    .setInputFiles({
+      name: "intake.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("North dock intake checklist."),
+    });
+  await page.getByRole("button", { name: "Upload" }).click();
+  await expect(page.getByRole("status")).toContainText(
+    "STORAGE_NOT_CONFIGURED",
+  );
+  await expect(page.getByText("No files yet.")).toBeVisible();
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page.getByRole("link", { name: "Continue setup" }).click();
   await expect(page.getByText("0 of 5 steps complete.")).toBeVisible();

@@ -770,7 +770,6 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
       "x-csrf-token": signedIn.csrfToken,
     },
     payload: {
-      onboardingStep: 3,
       retentionDays: 90,
       notifications: { security: true },
       dispatchPaused: true,
@@ -778,6 +777,63 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   });
   assert.equal(settingsPatch.statusCode, 200, settingsPatch.payload);
   assert.equal(settingsPatch.json().data.dispatchPaused, true);
+
+  // Onboarding progress is not client-writable through settings.
+  const stepWrite = await app.inject({
+    method: "PATCH",
+    url: settingsUrl,
+    headers: {
+      cookie: rotatedCookie,
+      origin,
+      "x-csrf-token": signedIn.csrfToken,
+    },
+    payload: { onboardingStep: 3 },
+  });
+  assert.equal(stepWrite.statusCode, 403, stepWrite.payload);
+  assert.equal(stepWrite.json().code, "ONBOARDING_STEP_READ_ONLY");
+
+  // Storage wiring without S3 configured: list works, writes are refused
+  // before any reservation is made, and cross-origin writes are rejected.
+  const storageUrl = workspaces + "/" + workspaceId + "/storage";
+  const storageList = await app.inject({
+    method: "GET",
+    url: storageUrl,
+    headers: { cookie: rotatedCookie },
+  });
+  assert.equal(storageList.statusCode, 200, storageList.payload);
+  assert.deepEqual(storageList.json().data, []);
+  const storageWrongOrigin = await app.inject({
+    method: "POST",
+    url: storageUrl,
+    headers: {
+      cookie: rotatedCookie,
+      origin: "https://evil.example.invalid",
+      "x-csrf-token": signedIn.csrfToken,
+    },
+    payload: {
+      operation: "request_delete",
+      id: "00000000-0000-4000-8000-000000000000",
+    },
+  });
+  assert.equal(storageWrongOrigin.statusCode, 403, storageWrongOrigin.payload);
+  const storageNoS3 = await app.inject({
+    method: "POST",
+    url: storageUrl,
+    headers: {
+      cookie: rotatedCookie,
+      origin,
+      "x-csrf-token": signedIn.csrfToken,
+    },
+    payload: {
+      operation: "create_upload",
+      kind: "KNOWLEDGE_SOURCE",
+      contentType: "text/plain",
+      byteSize: 10,
+      sha256: "a".repeat(64),
+    },
+  });
+  assert.equal(storageNoS3.statusCode, 503, storageNoS3.payload);
+  assert.equal(storageNoS3.json().code, "STORAGE_NOT_CONFIGURED");
 
   const invitationsUrl = workspaces + "/" + workspaceId + "/invitations";
   const wrongInvite = await app.inject({
@@ -1208,8 +1264,9 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     });
   const initialOnboarding = await onboarding(rotatedCookie);
   assert.equal(initialOnboarding.statusCode, 200);
-  // Stored step 3 is supported by the workspace data created above.
-  assert.equal(initialOnboarding.json().data.step, 3);
+  // Settings can no longer set the stored step, so progress starts at 0 and
+  // moves only through the wizard, which checks the workspace data.
+  assert.equal(initialOnboarding.json().data.step, 0);
   assert.equal(initialOnboarding.json().data.steps.length, 5);
   assert.ok(initialOnboarding.json().data.steps.every((x) => x.satisfied));
   assert.equal(
@@ -1218,7 +1275,7 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   );
   const advanced = await onboarding(rotatedCookie, signedIn.csrfToken, true);
   assert.equal(advanced.statusCode, 200);
-  assert.equal(advanced.json().data.step, 4);
+  assert.equal(advanced.json().data.step, 1);
   assert.equal((await onboarding(secondCookie)).statusCode, 404);
   const onboardingAudit = await admin.query(
     "SELECT count(*)::int AS n FROM audit_event WHERE tenant_id = $1 AND action = 'onboarding.advanced'",

@@ -2,6 +2,8 @@ import { registerCapacity } from "./capacity-routes.js";
 import { registerCapacityOperations } from "./capacity-ops-routes.js";
 import { registerTwinRecords } from "./twin-record-routes.js";
 import { registerKnowledge } from "./knowledge-routes.js";
+import { registerStorage } from "./storage-routes.js";
+import { loadS3Settings } from "../storage/sigv4.js";
 import { registerOnboarding } from "./onboarding-routes.js";
 import { registerEconomics } from "./economics-routes.js";
 import { registerFacts } from "./fact-routes.js";
@@ -50,6 +52,12 @@ export function registerAuth(
   registerCapacityOperations(adapter, store, config?.appOrigin);
   registerTwinRecords(adapter, store, config?.appOrigin);
   registerKnowledge(adapter, store, config?.appOrigin);
+  registerStorage(
+    adapter,
+    store,
+    config?.appOrigin,
+    loadS3Settings(process.env),
+  );
   registerOnboarding(adapter, store, config?.appOrigin);
   registerSettings(adapter, store, config?.appOrigin);
   registerInvitations(

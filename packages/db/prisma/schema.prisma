@@ -109,6 +109,7 @@ model Tenant {
   knowledgeBases       KnowledgeBase[]
   knowledgeDocuments   KnowledgeDocument[]
   knowledgeChunks      KnowledgeChunk[]
+  storageObjects       StorageObject[]
 
   @@map("tenant")
 }
@@ -506,14 +507,36 @@ model KnowledgeDocument {
   bodyText        String   @map("body_text")
   sha256          String   @db.Char(64)
   chunkCount      Int      @default(0) @map("chunk_count")
+  storageObjectId String?  @map("storage_object_id") @db.Uuid
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   base            KnowledgeBase @relation(fields: [tenantId, knowledgeBaseId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  storageObject   StorageObject? @relation(fields: [tenantId, storageObjectId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
   chunks          KnowledgeChunk[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, knowledgeBaseId, sha256])
+  @@unique([tenantId, storageObjectId])
   @@map("knowledge_document")
+}
+
+model StorageObject {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  kind           String   @db.VarChar(32)
+  objectKey      String   @unique @map("object_key") @db.VarChar(160)
+  contentType    String   @map("content_type") @db.VarChar(100)
+  byteSize       BigInt   @map("byte_size")
+  sha256         String   @db.Char(64)
+  state          String   @db.VarChar(16)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  stateChangedAt DateTime @default(now()) @map("state_changed_at") @db.Timestamptz
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  documents      KnowledgeDocument[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, state], map: "storage_object_tenant_state_idx")
+  @@map("storage_object")
 }
 
 model KnowledgeChunk {

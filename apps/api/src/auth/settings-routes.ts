@@ -8,6 +8,7 @@ const errors = {
   WORKSPACE_NOT_FOUND: 404,
   WORKSPACE_SUSPENDED: 409,
   SETTINGS_FORBIDDEN: 403,
+  ONBOARDING_STEP_READ_ONLY: 403,
 } as const;
 export function registerSettings(
   adapter: FastifyAdapter,

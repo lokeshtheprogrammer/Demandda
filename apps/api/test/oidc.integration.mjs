@@ -846,6 +846,51 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   assert.equal(
     (
       await app.inject({
+        method: "POST",
+        url: "/api/v1/invitations/accept",
+        headers: {
+          cookie: secondCookie,
+          origin,
+          "x-csrf-token": secondSession.csrfToken,
+        },
+        payload: { token: goodInvite.json().data.token },
+      })
+    ).statusCode,
+    422,
+  );
+  const expiredInvite = await app.inject({
+    method: "POST",
+    url: invitationsUrl,
+    headers: {
+      cookie: rotatedCookie,
+      origin,
+      "x-csrf-token": signedIn.csrfToken,
+    },
+    payload: { email: "second@example.invalid", role: "OPERATOR" },
+  });
+  assert.equal(expiredInvite.statusCode, 201);
+  await admin.query(
+    "UPDATE tenant_invitation SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 hour' WHERE id = $1",
+    [expiredInvite.json().data.id],
+  );
+  assert.equal(
+    (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/invitations/accept",
+        headers: {
+          cookie: secondCookie,
+          origin,
+          "x-csrf-token": secondSession.csrfToken,
+        },
+        payload: { token: expiredInvite.json().data.token },
+      })
+    ).statusCode,
+    422,
+  );
+  assert.equal(
+    (
+      await app.inject({
         method: "PATCH",
         url: settingsUrl,
         headers: {

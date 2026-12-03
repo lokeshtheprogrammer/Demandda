@@ -1,0 +1,22 @@
+{
+  "name": "@demandda/worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "start": "node dist/main.js",
+    "test": "pnpm build && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@demandda/domain": "workspace:*",
+    "bullmq": "5.81.6",
+    "ioredis": "5.11.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.12.0",
+    "tsx": "4.23.15"
+  }
+}

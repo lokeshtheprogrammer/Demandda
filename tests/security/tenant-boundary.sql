@@ -902,4 +902,216 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT discover_check;
 
+SAVEPOINT ai_check;
+RESET ROLE;
+INSERT INTO identity_session (token_hash, user_id, expires_at)
+VALUES ('synthetic-ai-session', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    goal_id text;
+    goal2_id text;
+    run1 text;
+    run2 text;
+    run3 text;
+    schedule_id text;
+    tenant_a text := '20000000-0000-4000-8000-000000000001';
+    tenant_b text := '20000000-0000-4000-8000-000000000002';
+    tok text := 'synthetic-ai-session';
+BEGIN
+    res := public.workspace_ai(tok, tenant_a::uuid, 'create_goal', '{"title":"x"}'::jsonb, 'ai-req-1');
+    IF res->>'code' <> 'INVALID_AI' THEN RAISE EXCEPTION 'Short goal title accepted: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'create_goal',
+        '{"title":"Nursery demand follow-up","objective":"Score inbound RFQs weekly"}'::jsonb, 'ai-req-2');
+    goal_id := res->'data'->>'id';
+    IF goal_id IS NULL THEN RAISE EXCEPTION 'Goal create failed: %', res; END IF;
+
+    -- Fail closed without a budget policy.
+    res := public.workspace_ai(tok, tenant_a::uuid, 'admit_run',
+        jsonb_build_object('goalId', goal_id, 'requestedToolKeys', '[]'::jsonb, 'maxSteps', 3, 'maxCostMicro', '100'), 'ai-req-3');
+    IF res->>'code' <> 'BUDGET_NOT_CONFIGURED' THEN RAISE EXCEPTION 'Run admitted without a budget policy: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'set_budget_policy', '{"limitMicro":"1000000000000000000"}'::jsonb, 'ai-req-4');
+    IF res->>'code' <> 'INVALID_AI' THEN RAISE EXCEPTION 'Oversized budget accepted: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'set_budget_policy', '{"limitMicro":"1000000"}'::jsonb, 'ai-req-5');
+    IF (res->'data'->>'version')::int <> 1 THEN RAISE EXCEPTION 'Budget policy not set: %', res; END IF;
+
+    -- Tools are authorized per tenant; disabled by default.
+    res := public.workspace_ai(tok, tenant_a::uuid, 'admit_run',
+        jsonb_build_object('goalId', goal_id, 'requestedToolKeys', jsonb_build_array('drafts.create'), 'maxSteps', 3, 'maxCostMicro', '100'), 'ai-req-6');
+    IF res->>'code' <> 'TOOL_NOT_AUTHORIZED' THEN RAISE EXCEPTION 'Disabled tool admitted: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'set_tool_enabled', '{"toolKey":"knowledge.search","enabled":true}'::jsonb, 'ai-req-7');
+    IF (res->'data'->>'enabled')::boolean IS NOT TRUE THEN RAISE EXCEPTION 'Tool not enabled: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'set_tool_enabled', '{"toolKey":"nope.tool","enabled":true}'::jsonb, 'ai-req-8');
+    IF res->>'code' <> 'TOOL_NOT_FOUND' THEN RAISE EXCEPTION 'Unregistered tool accepted: %', res; END IF;
+
+    -- Atomic admission: 400000 reserved, 700000 refused, 600000 fits exactly the remainder.
+    res := public.workspace_ai(tok, tenant_a::uuid, 'admit_run',
+        jsonb_build_object('goalId', goal_id, 'requestedToolKeys', jsonb_build_array('knowledge.search'), 'maxSteps', 5, 'maxCostMicro', '400000'), 'ai-req-9');
+    run1 := res->'data'->>'runId';
+    IF res->'data'->>'status' <> 'QUEUED' OR res->'data'->>'reservedMicro' <> '400000' THEN
+        RAISE EXCEPTION 'First reservation not admitted: %', res;
+    END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'admit_run',
+        jsonb_build_object('goalId', goal_id, 'requestedToolKeys', jsonb_build_array('knowledge.search'), 'maxSteps', 5, 'maxCostMicro', '700000'), 'ai-req-10');
+    run2 := res->>'runId';
+    IF res->>'code' <> 'BUDGET_EXCEEDED' OR run2 IS NULL THEN RAISE EXCEPTION 'Over-budget run admitted: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'admit_run',
+        jsonb_build_object('goalId', goal_id, 'requestedToolKeys', jsonb_build_array('knowledge.search'), 'maxSteps', 5, 'maxCostMicro', '600000'), 'ai-req-11');
+    run3 := res->'data'->>'runId';
+    IF res->'data'->>'status' <> 'QUEUED' THEN RAISE EXCEPTION 'Exact-remainder run refused: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'admit_run',
+        jsonb_build_object('goalId', goal_id, 'requestedToolKeys', jsonb_build_array('knowledge.search'), 'maxSteps', 5, 'maxCostMicro', '1'), 'ai-req-12');
+    IF res->>'code' <> 'BUDGET_EXCEEDED' THEN RAISE EXCEPTION 'Exhausted budget admitted a run: %', res; END IF;
+
+    -- Fence tokens: a stale token is rejected; the run starts with the current token.
+    res := public.workspace_ai(tok, tenant_a::uuid, 'start_run',
+        jsonb_build_object('runId', run1, 'fenceToken', '1'), 'ai-req-13');
+    IF res->>'code' <> 'FENCE_REJECTED' THEN RAISE EXCEPTION 'Stale fence accepted on start: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'start_run',
+        jsonb_build_object('runId', run1, 'fenceToken', '0'), 'ai-req-14');
+    IF res->'data'->>'status' <> 'RUNNING' OR (res->'data'->>'fenceToken')::bigint <> 1 THEN
+        RAISE EXCEPTION 'Run did not start: %', res;
+    END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'finish_run',
+        jsonb_build_object('runId', run1, 'fenceToken', '0', 'status', 'SUCCEEDED', 'actualMicro', '250000'), 'ai-req-15');
+    IF res->>'code' <> 'FENCE_REJECTED' THEN RAISE EXCEPTION 'Stale fence accepted on finish: %', res; END IF;
+
+    -- Reconciliation returns the unused reservation exactly once.
+    res := public.workspace_ai(tok, tenant_a::uuid, 'finish_run',
+        jsonb_build_object('runId', run1, 'fenceToken', '1', 'status', 'SUCCEEDED', 'actualMicro', '250000'), 'ai-req-16');
+    IF res->'data'->>'releasedMicro' <> '150000' THEN RAISE EXCEPTION 'Reconciliation released the wrong amount: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'finish_run',
+        jsonb_build_object('runId', run1, 'fenceToken', '2', 'status', 'SUCCEEDED', 'actualMicro', '0'), 'ai-req-17');
+    IF res->>'code' <> 'RUN_STATE_INVALID' THEN RAISE EXCEPTION 'Terminal run finished twice: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'start_run',
+        jsonb_build_object('runId', run3, 'fenceToken', '0'), 'ai-req-18');
+    IF res->'data'->>'status' <> 'RUNNING' THEN RAISE EXCEPTION 'Second run did not start: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'finish_run',
+        jsonb_build_object('runId', run3, 'fenceToken', '1', 'status', 'SUCCEEDED', 'actualMicro', '600001'), 'ai-req-19');
+    IF res->>'code' <> 'ACTUAL_EXCEEDS_RESERVATION' THEN RAISE EXCEPTION 'Actual cost above reservation accepted: %', res; END IF;
+
+    -- Goals with active runs cannot be archived.
+    res := public.workspace_ai(tok, tenant_a::uuid, 'archive_goal',
+        jsonb_build_object('goalId', goal_id), 'ai-req-20');
+    IF res->>'code' <> 'GOAL_HAS_ACTIVE_RUNS' THEN RAISE EXCEPTION 'Goal with a running run archived: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'finish_run',
+        jsonb_build_object('runId', run3, 'fenceToken', '1', 'status', 'CANCELLED', 'actualMicro', '0'), 'ai-req-21');
+    IF res->'data'->>'releasedMicro' <> '600000' THEN RAISE EXCEPTION 'Cancellation did not release the reservation: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'archive_goal',
+        jsonb_build_object('goalId', goal_id), 'ai-req-22');
+    IF res->'data'->>'id' <> goal_id THEN RAISE EXCEPTION 'Idle goal not archived: %', res; END IF;
+
+    res := public.workspace_ai(tok, tenant_a::uuid, 'admit_run',
+        jsonb_build_object('goalId', goal_id, 'requestedToolKeys', '[]'::jsonb, 'maxSteps', 1, 'maxCostMicro', '0'), 'ai-req-23');
+    IF res->>'code' <> 'GOAL_ARCHIVED' THEN RAISE EXCEPTION 'Archived goal admitted a run: %', res; END IF;
+
+    -- Schedules: bounded cadence, future start, and archived goals cannot be re-enabled.
+    res := public.workspace_ai(tok, tenant_a::uuid, 'create_goal', '{"title":"Weekly market scan"}'::jsonb, 'ai-req-24');
+    goal2_id := res->'data'->>'id';
+    res := public.workspace_ai(tok, tenant_a::uuid, 'create_schedule',
+        jsonb_build_object('goalId', goal2_id, 'cadence', 'HOURLY', 'nextRunAt', '2030-01-01T00:00:00Z'), 'ai-req-25');
+    IF res->>'code' <> 'INVALID_AI' THEN RAISE EXCEPTION 'Unsupported cadence accepted: %', res; END IF;
+    res := public.workspace_ai(tok, tenant_a::uuid, 'create_schedule',
+        jsonb_build_object('goalId', goal2_id, 'cadence', 'WEEKLY', 'nextRunAt', '2000-01-01T00:00:00Z'), 'ai-req-26');
+    IF res->>'code' <> 'INVALID_AI' THEN RAISE EXCEPTION 'Past schedule accepted: %', res; END IF;
+    res := public.workspace_ai(tok, tenant_a::uuid, 'create_schedule',
+        jsonb_build_object('goalId', goal2_id, 'cadence', 'WEEKLY', 'nextRunAt', '2030-01-01T00:00:00Z'), 'ai-req-27');
+    schedule_id := res->'data'->>'id';
+    IF schedule_id IS NULL THEN RAISE EXCEPTION 'Schedule create failed: %', res; END IF;
+    res := public.workspace_ai(tok, tenant_a::uuid, 'archive_goal',
+        jsonb_build_object('goalId', goal2_id), 'ai-req-28');
+    res := public.workspace_ai(tok, tenant_a::uuid, 'set_schedule_enabled',
+        jsonb_build_object('scheduleId', schedule_id, 'enabled', true), 'ai-req-29');
+    IF res->>'code' <> 'GOAL_ARCHIVED' THEN RAISE EXCEPTION 'Schedule re-enabled for archived goal: %', res; END IF;
+
+    -- Listing reflects the reconciled budget: 400000 + 600000 reserved, 150000 + 600000 released.
+    res := public.workspace_ai(tok, tenant_a::uuid, 'list', NULL, NULL);
+    IF res->'data'->'budget'->>'committedMicro' <> '250000' OR res->'data'->'budget'->>'limitMicro' <> '1000000' THEN
+        RAISE EXCEPTION 'Budget listing wrong: %', res;
+    END IF;
+    -- Four runs: two admitted (both terminal), two refused for budget (recorded, never reserved).
+    IF jsonb_array_length(res->'data'->'runs') <> 4 THEN RAISE EXCEPTION 'Run listing wrong: %', res; END IF;
+
+    -- Tenant B cannot see tenant A goals or admit runs against them.
+    res := public.workspace_ai(tok, tenant_b::uuid, 'list', NULL, NULL);
+    IF res->'data' IS NOT NULL AND jsonb_array_length(res->'data'->'goals') <> 0 THEN
+        RAISE EXCEPTION 'Tenant B listed tenant A goals: %', res;
+    END IF;
+    res := public.workspace_ai(tok, tenant_b::uuid, 'admit_run',
+        jsonb_build_object('goalId', goal_id, 'requestedToolKeys', '[]'::jsonb, 'maxSteps', 1, 'maxCostMicro', '0'), 'ai-req-30');
+    IF res->'data' IS NOT NULL OR res->>'code' IS NULL THEN RAISE EXCEPTION 'Cross-tenant admission succeeded: %', res; END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+DECLARE
+    tenant_a text := '20000000-0000-4000-8000-000000000001';
+    tenant_b text := '20000000-0000-4000-8000-000000000002';
+    any_goal uuid;
+BEGIN
+    SELECT id INTO any_goal FROM goal WHERE tenant_id = tenant_a::uuid LIMIT 1;
+
+    IF (SELECT count(*) FROM budget_alert WHERE tenant_id = tenant_a::uuid) <> 3 THEN
+        RAISE EXCEPTION 'Expected one alert per threshold at full commitment';
+    END IF;
+    IF (SELECT coalesce(sum(CASE WHEN entry_kind = 'RESERVE' THEN amount_micro ELSE -amount_micro END), 0)
+        FROM budget_ledger WHERE tenant_id = tenant_a::uuid) <> 250000 THEN
+        RAISE EXCEPTION 'Ledger does not reconcile to the committed amount';
+    END IF;
+
+    -- Budget history is append-only, even for the table owner.
+    BEGIN
+        UPDATE budget_ledger SET amount_micro = 1 WHERE tenant_id = tenant_a::uuid;
+        RAISE EXCEPTION 'Budget ledger accepted an UPDATE';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        DELETE FROM budget_ledger WHERE tenant_id = tenant_a::uuid;
+        RAISE EXCEPTION 'Budget ledger accepted a DELETE';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        DELETE FROM budget_alert WHERE tenant_id = tenant_a::uuid;
+        RAISE EXCEPTION 'Budget alerts accepted a DELETE';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+
+    -- Table-level invariant: terminal runs carry an actual cost, active runs do not.
+    BEGIN
+        INSERT INTO agent_run (tenant_id, goal_id, status, max_steps, reserved_micro, actual_micro, period_start, requested_by)
+        VALUES (tenant_a::uuid, any_goal, 'RUNNING', 1, 0, 5, current_date, '10000000-0000-4000-8000-000000000001');
+        RAISE EXCEPTION 'Active run accepted an actual cost';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+
+    IF (SELECT count(*) FROM audit_event WHERE tenant_id = tenant_a::uuid AND action = 'ai.run_admitted') <> 2
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = tenant_a::uuid AND action = 'ai.run_budget_exceeded') <> 2
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = tenant_a::uuid AND action = 'ai.run_finished') <> 2
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = tenant_a::uuid AND action = 'ai.schedule_created') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = tenant_a::uuid AND action = 'ai.goal_archived') <> 2 THEN
+        RAISE EXCEPTION 'Unexpected AI audit trail';
+    END IF;
+    IF EXISTS (SELECT 1 FROM audit_event WHERE tenant_id = tenant_b::uuid AND action LIKE 'ai.%') THEN
+        RAISE EXCEPTION 'AI audit leaked into tenant B';
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT ai_check;
+
 ROLLBACK;

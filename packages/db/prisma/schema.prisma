@@ -111,6 +111,14 @@ model Tenant {
   opportunityMatches   OpportunityMatch[]
   feasibilityAssessments FeasibilityAssessment[]
   opportunityDecisions OpportunityDecision[]
+  goals                Goal[]
+  tenantToolConfigs    TenantToolConfig[]
+  budgetPolicies       BudgetPolicy[]
+  agentRuns            AgentRun[]
+  agentTasks           AgentTask[]
+  budgetLedgers        BudgetLedger[]
+  budgetAlerts         BudgetAlert[]
+  recurringSchedules   RecurringSchedule[]
   evidenceRecords      EvidenceRecord[]
   knowledgeBases       KnowledgeBase[]
   knowledgeDocuments   KnowledgeDocument[]
@@ -675,4 +683,157 @@ model OpportunityDecision {
   @@unique([tenantId, id])
   @@index([tenantId, opportunityMatchId], map: "opportunity_decision_tenant_id_match_idx")
   @@map("opportunity_decision")
+}
+
+model ToolRegistry {
+  key         String @id @db.VarChar(64)
+  riskClass   String @map("risk_class") @db.VarChar(24)
+  description String @db.VarChar(200)
+  tenantTools TenantToolConfig[]
+  tasks       AgentTask[]
+
+  @@map("tool_registry")
+}
+
+model Goal {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  title     String   @db.VarChar(200)
+  objective String   @default("") @db.VarChar(2000)
+  status    String   @default("ACTIVE") @db.VarChar(16)
+  revision  Int      @default(1)
+  createdBy String   @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  runs      AgentRun[]
+  schedules RecurringSchedule[]
+
+  @@unique([tenantId, id])
+  @@map("goal")
+}
+
+model TenantToolConfig {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  toolKey   String   @map("tool_key") @db.VarChar(64)
+  enabled   Boolean
+  updatedBy String   @map("updated_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
+  tenant    Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  tool      ToolRegistry @relation(fields: [toolKey], references: [key], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, toolKey])
+  @@map("tenant_tool_config")
+}
+
+model BudgetPolicy {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  version     Int
+  periodKind  String   @default("MONTHLY") @map("period_kind") @db.VarChar(8)
+  limitMicro  BigInt   @map("limit_micro")
+  createdBy   String   @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, version])
+  @@map("budget_policy")
+}
+
+model AgentRun {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  goalId            String   @map("goal_id") @db.Uuid
+  status            String   @db.VarChar(20)
+  requestedToolKeys Json     @default("[]") @map("requested_tool_keys") @db.JsonB
+  maxSteps          Int      @map("max_steps")
+  reservedMicro     BigInt   @map("reserved_micro")
+  actualMicro       BigInt?  @map("actual_micro")
+  periodStart       DateTime @map("period_start") @db.Date
+  fenceToken        BigInt   @default(0) @map("fence_token")
+  requestedBy       String   @map("requested_by") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime @default(now()) @map("updated_at") @db.Timestamptz
+  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  goal              Goal     @relation(fields: [tenantId, goalId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  tasks             AgentTask[]
+  ledger            BudgetLedger[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, goalId], map: "agent_run_tenant_id_goal_idx")
+  @@index([tenantId, createdAt], map: "agent_run_tenant_id_created_idx")
+  @@map("agent_run")
+}
+
+model AgentTask {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  agentRunId  String   @map("agent_run_id") @db.Uuid
+  ordinal     Int
+  toolKey     String   @map("tool_key") @db.VarChar(64)
+  status      String   @db.VarChar(16)
+  output      Json     @default("{}") @db.JsonB
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  run         AgentRun @relation(fields: [tenantId, agentRunId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  tool        ToolRegistry @relation(fields: [toolKey], references: [key], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, agentRunId, ordinal])
+  @@map("agent_task")
+}
+
+model BudgetLedger {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  periodStart DateTime @map("period_start") @db.Date
+  periodEnd   DateTime @map("period_end") @db.Date
+  entryKind   String   @map("entry_kind") @db.VarChar(8)
+  amountMicro BigInt   @map("amount_micro")
+  agentRunId  String   @map("agent_run_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  run         AgentRun @relation(fields: [tenantId, agentRunId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, periodStart], map: "budget_ledger_tenant_id_period_idx")
+  @@map("budget_ledger")
+}
+
+model BudgetAlert {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  periodStart    DateTime @map("period_start") @db.Date
+  thresholdBps   Int      @map("threshold_bps")
+  committedMicro BigInt   @map("committed_micro")
+  limitMicro     BigInt   @map("limit_micro")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, periodStart, thresholdBps])
+  @@map("budget_alert")
+}
+
+model RecurringSchedule {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  goalId     String   @map("goal_id") @db.Uuid
+  cadence    String   @db.VarChar(8)
+  nextRunAt  DateTime @map("next_run_at") @db.Timestamptz
+  enabled    Boolean  @default(true)
+  fenceToken BigInt   @default(0) @map("fence_token")
+  createdBy  String   @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  goal       Goal     @relation(fields: [tenantId, goalId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, nextRunAt], map: "recurring_schedule_tenant_id_next_run_at_idx")
+  @@map("recurring_schedule")
 }

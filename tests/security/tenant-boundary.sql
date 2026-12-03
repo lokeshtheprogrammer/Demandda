@@ -515,7 +515,7 @@ BEGIN
 
     res := public.workspace_knowledge_hybrid_search(
       'synthetic-knowledge-session', '20000000-0000-4000-8000-000000000001',
-      'cold storage pallets', embedding_text::vector);
+      'cold storage pallets', embedding_text::public.vector);
     IF jsonb_array_length(res->'data') < 1 OR res->'data'->0->>'rank' IS NULL THEN
       RAISE EXCEPTION 'Hybrid search returned no ranked matches: %', res;
     END IF;
@@ -532,7 +532,7 @@ BEGIN
     END IF;
     res := public.workspace_knowledge_hybrid_search(
       'synthetic-knowledge-session', '20000000-0000-4000-8000-000000000002',
-      'cold storage pallets', embedding_text::vector);
+      'cold storage pallets', embedding_text::public.vector);
     IF res->>'code' <> 'WORKSPACE_NOT_FOUND' THEN
       RAISE EXCEPTION 'Tenant B accessed hybrid search in tenant A: %', res;
     END IF;

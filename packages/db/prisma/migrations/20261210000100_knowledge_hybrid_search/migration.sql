@@ -2,6 +2,13 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS vector;
 ALTER TABLE public.knowledge_chunk ADD COLUMN embedding vector(384);
+-- Prisma 7.10 cannot describe HNSW indexes. Keeping this as an expression
+-- index makes the PostgreSQL-only operator class invisible to Prisma diff while
+-- preserving the cosine ANN index used by the hybrid query below.
+CREATE INDEX knowledge_chunk_embedding_hnsw_idx
+  ON public.knowledge_chunk USING hnsw
+  ((embedding::public.vector(384)) public.vector_cosine_ops)
+  WITH (m = 16, ef_construction = 64);
 GRANT UPDATE (embedding) ON public.knowledge_chunk TO demandda_workspace_guard;
 
 CREATE FUNCTION public.workspace_knowledge_set_embeddings(
@@ -85,10 +92,10 @@ BEGIN
   ),
   semantic AS (
     SELECT c.id, c.document_id, c.ordinal, c.content, 0::real AS lexical_rank,
-      (c.embedding OPERATOR(public.<=>) query_embedding) AS cosine_distance
+      (c.embedding::public.vector(384) OPERATOR(public.<=>) query_embedding) AS cosine_distance
     FROM public.knowledge_chunk c
     WHERE c.tenant_id = workspace_id AND c.embedding IS NOT NULL
-    ORDER BY c.embedding OPERATOR(public.<=>) query_embedding, c.id LIMIT 30
+    ORDER BY c.embedding::public.vector(384) OPERATOR(public.<=>) query_embedding, c.id LIMIT 30
   ),
   candidates AS (
     SELECT * FROM lexical UNION ALL SELECT * FROM semantic

@@ -2,6 +2,12 @@
   "name": "@demandda/worker",
   "private": true,
   "type": "module",
+  "exports": {
+    "./safe-fetch": {
+      "types": "./dist/safe-fetch.d.ts",
+      "import": "./dist/safe-fetch.js"
+    }
+  },
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "build": "tsc",

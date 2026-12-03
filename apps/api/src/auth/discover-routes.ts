@@ -1,5 +1,7 @@
 import type { FastifyAdapter } from "@nestjs/platform-fastify";
 import {
+  capacityRequirement,
+  capacityStates,
   evaluateFeasibility,
   scoreOpportunity,
   type Requirement,
@@ -36,6 +38,8 @@ const errors = {
   DISCOVER_EXISTS: 409,
   REVISION_CONFLICT: 409,
   SCORING_CONFIG_STALE: 409,
+  OFFERING_NOT_FOUND: 404,
+  INVALID_CAPACITY: 422,
 } as const;
 
 type Operation = (typeof operations)[number];
@@ -228,6 +232,30 @@ async function run(
       payload,
       requestId,
     );
+    if (operation === "list" && "data" in result) {
+      const data = result.data as {
+        signals?: {
+          matches?: { feasibility?: { requirements?: Requirement[] } | null }[];
+        }[];
+      };
+      for (const signal of data.signals ?? []) {
+        for (const match of signal.matches ?? []) {
+          const capacity = match.feasibility?.requirements?.find(
+            (item) => item.key === "capacity.window",
+          );
+          const capacityState = !capacity
+            ? "NOT_REQUESTED"
+            : capacity.state === "DECLARED"
+              ? "UNVERIFIED"
+              : capacity.state === "UNKNOWN"
+                ? "NO_CAPACITY"
+                : capacity.satisfied
+                  ? "FEASIBLE"
+                  : "INSUFFICIENT";
+          Object.assign(match, { capacityState });
+        }
+      }
+    }
     return respond(reply, result, status);
   } catch {
     return reply.code(503).send({ code: "DISCOVER_SERVICE_UNAVAILABLE" });
@@ -256,6 +284,62 @@ async function createMatch(
     if ("code" in context) return respond(reply, context, 201);
     const found = context.data as MatchContext;
     const now = new Date();
+    const requestedUnits = payload.requestedUnits;
+    const windowStart = payload.windowStart;
+    const windowEnd = payload.windowEnd;
+    const hasCapacityInput =
+      requestedUnits !== undefined ||
+      windowStart !== undefined ||
+      windowEnd !== undefined;
+    if (
+      hasCapacityInput &&
+      (typeof requestedUnits !== "string" ||
+        !/^(0|[1-9][0-9]{0,13})(\.[0-9]{1,6})?$/.test(requestedUnits) ||
+        Number(requestedUnits) <= 0 ||
+        typeof windowStart !== "string" ||
+        typeof windowEnd !== "string" ||
+        Number.isNaN(Date.parse(windowStart)) ||
+        Number.isNaN(Date.parse(windowEnd)) ||
+        Date.parse(windowEnd) <= Date.parse(windowStart) ||
+        Date.parse(windowEnd) - Date.parse(windowStart) > 366 * 86_400_000)
+    ) {
+      return reply.code(422).send({ code: "INVALID_CAPACITY" });
+    }
+
+    let capacityState: (typeof capacityStates)[number] = "NOT_REQUESTED";
+    if (hasCapacityInput) {
+      if (found.target.kind === "OFFERING") {
+        const { rows } = await store.pool.query<{ result: Result }>(
+          "SELECT workspace_capacity_plan($1,$2::uuid,$3::uuid,$4::jsonb) AS result",
+          [
+            digest(session),
+            workspaceId,
+            found.target.id,
+            JSON.stringify({
+              units: requestedUnits,
+              from: windowStart,
+              until: windowEnd,
+            }),
+          ],
+        );
+        const plan = rows[0].result;
+        if ("code" in plan) return respond(reply, plan, 201);
+        const quote = (plan.data as { quote?: { state?: string } }).quote;
+        if (
+          !quote?.state ||
+          !capacityStates.includes(
+            quote.state as (typeof capacityStates)[number],
+          )
+        ) {
+          return reply.code(503).send({ code: "CAPACITY_SERVICE_UNAVAILABLE" });
+        }
+        capacityState = quote.state as (typeof capacityStates)[number];
+      } else {
+        // A capability without linked offering windows cannot be treated as
+        // capacity-verified for a requested quantity and date range.
+        capacityState = "NO_CAPACITY";
+      }
+    }
 
     const requirements: Requirement[] = [
       {
@@ -268,6 +352,7 @@ async function createMatch(
         satisfied: found.target.isActive,
       },
     ];
+    if (hasCapacityInput) requirements.push(capacityRequirement(capacityState));
     const feasibility = evaluateFeasibility(requirements);
     const inputs = {
       evidenceCoverage: clamp01(found.evidenceCount / 3),
@@ -276,6 +361,7 @@ async function createMatch(
         `${found.signal.title} ${found.signal.summary}`,
         `${found.target.name} ${found.target.category} ${found.target.description}`,
       ),
+      capacityState,
     };
     const fitScore = scoreOpportunity({
       ...inputs,
@@ -305,6 +391,13 @@ async function createMatch(
       },
       requestId,
     );
+    if (
+      "data" in recorded &&
+      recorded.data &&
+      typeof recorded.data === "object"
+    ) {
+      return respond(reply, { data: { ...recorded.data, capacityState } }, 201);
+    }
     return respond(reply, recorded, 201);
   } catch {
     return reply.code(503).send({ code: "DISCOVER_SERVICE_UNAVAILABLE" });

@@ -191,6 +191,8 @@ Hosted CI passed at `15d84dc` (run [47080370829](https://github.com/lokeshthepro
 
 Known limits: the worker's handlers do not yet write to the database and no Postgres lease store is wired, so a run-bearing job fails closed in production; live updates are polled every two seconds and are not event-pushed; the chat and task streams are not built; the stream is not exercised for live changes in a browser test, only its snapshot and boundaries.
 
+The S3 continuation below supersedes the earlier statement that no capacity-window gate exists. Persisted demand windows and re-scoring after changed inputs remain pending.
+
 ## S5 and S6 verification
 
 Each passing commit is the first one that passed hosted CI for that slice after the failures listed. Failed runs remain in the history.
@@ -216,3 +218,13 @@ Evidence by area:
 Local gates were run for the code: format check, lint, db:validate, db:generate, typecheck, build and unit tests. The security SQL and OIDC suite need PostgreSQL and ran only in CI.
 
 Known limits: no pilot evidence is collected; the outbox worker loop is not run against a live database in CI; the demo banner is not browser-tested; the six-width check covers only the pages in the E2E journey.
+
+## S2 T-13 website ingestion continuation
+
+`apps/worker/test/safe-fetch.test.mjs` covers internal/private address rejection, DNS rebinding defenses, unsafe redirects, redirect limits, response-size limits, content encoding and timeout behavior. The API integration test now exercises a reserved `.invalid` profile URL and expects an honest `FAILED` ingestion state. Website content is bounded, active HTML elements are removed, and persistence uses the guarded tenant knowledge functions. The new profile-to-knowledge wiring and hybrid HNSW/index changes are pending hosted PostgreSQL 16 CI; local Docker and the database URL variables are unavailable.
+
+Local checks run for this increment: `pnpm format:check` passed; `pnpm lint` passed; `pnpm db:validate` passed; `pnpm db:generate` passed; `pnpm typecheck` passed; `pnpm test` passed (one Redis integration test skipped because `DEMANDDA_TEST_REDIS_URL` was unset); `pnpm build` passed. `pnpm test:security`, migration deploy/diff, OIDC integration and authenticated Playwright were not run locally because Docker and PostgreSQL URLs are unavailable.
+
+## S3 capacity gate continuation
+
+The API now obtains a tenant-scoped capacity quote when a match request includes units and a complete UTC window. It carries the capacity requirement into deterministic feasibility, and the UI receives the capacity state. The OIDC integration test covers `NO_CAPACITY -> UNKNOWN` and verifies that no fit score is fabricated; its live PostgreSQL result is pending CI. Local API typecheck passed.

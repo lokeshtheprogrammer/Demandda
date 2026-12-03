@@ -141,6 +141,10 @@ function windowFields(
   const end = String(fields.get("windowEnd") ?? "").trim();
   if (Boolean(start) !== Boolean(end))
     return { error: "Enter both the window start and end, or neither." };
+  if ((start || end) && !units)
+    return {
+      error: "Enter requested units when specifying a capacity window.",
+    };
   if (units && !/^\d+(\.\d{1,6})?$/.test(units))
     return { error: "Enter the quantity as a number with up to 6 decimals." };
   if (units && Number(units) <= 0)
@@ -397,7 +401,8 @@ export function DiscoverWorkspace({
 
   async function onMatch(signal: Signal, event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const value = String(new FormData(event.currentTarget).get("target") ?? "");
+    const fields = new FormData(event.currentTarget);
+    const value = String(fields.get("target") ?? "");
     const [targetKind, targetId] = value.split(":");
     if (
       !targetId ||
@@ -406,12 +411,18 @@ export function DiscoverWorkspace({
       setError("Choose an offering or capability to score.");
       return;
     }
+    const extra = windowFields(fields);
+    if ("error" in extra) {
+      setError(extra.error);
+      return;
+    }
     if (
       await send({
         operation: "create_match",
         demandSignalId: signal.id,
         targetKind,
         targetId,
+        ...extra.body,
       })
     ) {
       setNotice("Match scored.");
@@ -736,6 +747,22 @@ export function DiscoverWorkspace({
                           </optgroup>
                         ) : null}
                       </select>
+                    </label>
+                    <label>
+                      <span>Requested units (optional)</span>
+                      <input
+                        name="requestedUnits"
+                        inputMode="decimal"
+                        maxLength={24}
+                      />
+                    </label>
+                    <label>
+                      <span>Capacity window start (optional)</span>
+                      <input name="windowStart" type="datetime-local" />
+                    </label>
+                    <label>
+                      <span>Capacity window end (optional)</span>
+                      <input name="windowEnd" type="datetime-local" />
                     </label>
                     <button type="submit" disabled={pending}>
                       Score match

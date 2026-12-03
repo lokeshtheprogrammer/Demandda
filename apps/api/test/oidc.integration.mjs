@@ -399,6 +399,7 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   });
   assert.equal(publicWebsite.statusCode, 200, publicWebsite.payload);
   assert.equal(publicWebsite.json().data.version, "3");
+  assert.deepEqual(publicWebsite.json().websiteIngestion, { state: "FAILED" });
   // END A5
 
   const teamUrl = workspaces + "/" + workspaceId + "/members";
@@ -1501,6 +1502,40 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   assert.equal(
     discoverState.signals[0].matches[0].target.name,
     "Ceramic lobby planter",
+  );
+  const timedSignal = await discover(rotatedCookie, signedIn.csrfToken, {
+    ...signalInput,
+    title: "Timed tender without verified capacity",
+  });
+  assert.equal(timedSignal.statusCode, 201);
+  const capacityMatch = await discover(rotatedCookie, signedIn.csrfToken, {
+    operation: "create_match",
+    demandSignalId: timedSignal.json().data.id,
+    targetKind: "OFFERING",
+    targetId: lobbyOffering.json().data.id,
+    requestedUnits: "12.5",
+    windowStart: "2030-01-01T00:00:00.000Z",
+    windowEnd: "2030-01-02T00:00:00.000Z",
+  });
+  assert.equal(capacityMatch.statusCode, 201, capacityMatch.payload);
+  assert.equal(capacityMatch.json().data.capacityState, "NO_CAPACITY");
+  assert.equal(capacityMatch.json().data.feasibilityStatus, "UNKNOWN");
+  assert.equal(capacityMatch.json().data.fitScore, null);
+  const capacitySignalState = (await discover(rotatedCookie))
+    .json()
+    .data.signals.find((signal) => signal.id === timedSignal.json().data.id);
+  assert.equal(capacitySignalState.matches[0].capacityState, "NO_CAPACITY");
+  assert.equal(
+    (
+      await discover(rotatedCookie, signedIn.csrfToken, {
+        operation: "create_match",
+        demandSignalId: timedSignal.json().data.id,
+        targetKind: "OFFERING",
+        targetId: lobbyOffering.json().data.id,
+        requestedUnits: "12.5",
+      })
+    ).statusCode,
+    422,
   );
   const decision = await discover(rotatedCookie, signedIn.csrfToken, {
     operation: "record_decision",

@@ -2,6 +2,7 @@ import type { FastifyAdapter } from "@nestjs/platform-fastify";
 import { assessUrl } from "@demandda/domain/url-safety";
 import { digest, type IdentityStore } from "./store.js";
 import { readSessionCookie, validCsrf } from "./session-cookie.js";
+import { ingestProfileWebsite } from "./website-ingestion.js";
 
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 
@@ -127,6 +128,27 @@ export function registerBusinessProfile(
         const result = rows[0].result;
         if ("code" in result)
           return reply.code(errors[result.code]).send(result);
+        if (editing && website) {
+          try {
+            const websiteIngestion = await ingestProfileWebsite({
+              store,
+              session,
+              workspaceId: request.params.id,
+              websiteUrl: website,
+              requestId: request.id,
+            });
+            return { ...result, websiteIngestion };
+          } catch (error) {
+            request.log.warn(
+              {
+                requestId: request.id,
+                code: (error as { code?: string })?.code ?? "INGESTION_FAILED",
+              },
+              "Business profile website ingestion failed",
+            );
+            return { ...result, websiteIngestion: { state: "FAILED" } };
+          }
+        }
         return result;
       } catch {
         request.log.error(

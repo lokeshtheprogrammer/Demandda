@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@demandda/domain": "workspace:*",
+    "@demandda/worker": "workspace:*",
     "@nestjs/common": "11.2.12",
     "@nestjs/core": "11.2.12",
     "@nestjs/platform-fastify": "11.2.12",

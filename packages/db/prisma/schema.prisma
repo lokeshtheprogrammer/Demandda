@@ -69,6 +69,7 @@ model UserAccount {
   updatedAt      DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
   memberships    TenantMember[]
   sessions       IdentitySession[]
+  acceptedInvitations TenantInvitation[]
 
   @@unique([oidcIssuer, oidcSubject])
   @@map("user_account")
@@ -115,8 +116,10 @@ model TenantInvitation {
   expiresAt       DateTime         @map("expires_at") @db.Timestamptz
   acceptedAt      DateTime?        @map("accepted_at") @db.Timestamptz
   revokedAt       DateTime?        @map("revoked_at") @db.Timestamptz
-  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  createdAt       DateTime         @default(dbgenerated("statement_timestamp()")) @map("created_at") @db.Timestamptz
   tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  acceptedBy      UserAccount?     @relation(fields: [acceptedByUserId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  issuedBy        TenantMember     @relation(fields: [tenantId, issuedByMemberId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([tenantId, id])
   @@index([tenantId, emailHash, status])
@@ -130,11 +133,10 @@ model TenantSettings {
   retentionDays            Int?     @map("retention_days")
   notificationsJson        Json     @default("{}") @map("notifications_json")
   dispatchPaused           Boolean  @default(false) @map("dispatch_paused")
-  updatedAt                DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  updatedAt                DateTime @default(dbgenerated("statement_timestamp()")) @updatedAt @map("updated_at") @db.Timestamptz
   rowVersion               BigInt   @default(1) @map("row_version")
   tenant                   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
-  @@unique([tenantId])
   @@map("tenant_settings")
 }
 
@@ -172,6 +174,7 @@ model TenantMember {
   tenant          Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   user            UserAccount  @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   audit           AuditEvent[]
+  issuedInvitations TenantInvitation[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -216,7 +219,7 @@ model OidcLoginAttempt {
 model IdentitySession {
   tokenHash String      @id @map("token_hash")
   userId    String      @map("user_id") @db.Uuid
-  issuedAt  DateTime    @default(now()) @map("issued_at") @db.Timestamptz
+  issuedAt  DateTime    @default(dbgenerated("statement_timestamp()")) @map("issued_at") @db.Timestamptz
   expiresAt DateTime    @map("expires_at") @db.Timestamptz
   user      UserAccount @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 

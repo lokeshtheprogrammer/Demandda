@@ -36,8 +36,7 @@ CREATE TABLE public.tenant_settings (
   notifications_json jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(notifications_json) = 'object'),
   dispatch_paused boolean NOT NULL DEFAULT false,
   updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-  row_version bigint NOT NULL DEFAULT 1 CHECK (row_version > 0),
-  UNIQUE (tenant_id)
+  row_version bigint NOT NULL DEFAULT 1 CHECK (row_version > 0)
 );
 
 ALTER TABLE public.tenant_invitation ENABLE ROW LEVEL SECURITY;
@@ -58,6 +57,13 @@ CREATE POLICY tenant_settings_guard ON public.tenant_settings TO demandda_worksp
 CREATE POLICY tenant_member_guard_ownership ON public.tenant_member FOR UPDATE TO demandda_workspace_guard
   USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid AND nullif(current_setting('app.ownership_transfer', true), '') = '1')
   WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid AND nullif(current_setting('app.ownership_transfer', true), '') = '1');
+CREATE POLICY tenant_member_guard_invitation_accept ON public.tenant_member FOR INSERT TO demandda_workspace_guard
+  WITH CHECK (
+    user_id = nullif(current_setting('app.workspace_user_id', true), '')::uuid
+    AND tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
+    AND role <> 'OWNER' AND status = 'ACTIVE'
+    AND EXISTS (SELECT 1 FROM public.tenant_invitation i WHERE i.token_hash = nullif(current_setting('app.invitation_token_hash', true), '') AND i.tenant_id = tenant_member.tenant_id AND i.status = 'PENDING' AND i.expires_at > statement_timestamp())
+  );
 CREATE POLICY audit_event_tenancy_guard ON public.audit_event FOR INSERT TO demandda_workspace_guard
   WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid AND actor_type = 'MEMBER' AND ((action IN ('invitation.issued', 'invitation.accepted', 'invitation.revoked') AND object_type = 'tenant_invitation') OR (action = 'ownership.transferred' AND object_type = 'tenant_member')));
 
@@ -103,6 +109,7 @@ BEGIN
    IF NOT FOUND OR user_email_hmac IS NULL OR invitation.email_hash<>user_email_hmac OR invitation.status<>'PENDING' OR invitation.expires_at<=statement_timestamp() THEN RETURN jsonb_build_object('code','INVITATION_INVALID'); END IF;
    PERFORM set_config('app.tenant_id',invitation.tenant_id::text,true);
    INSERT INTO public.tenant_member(tenant_id,user_id,role,status,joined_at) VALUES(invitation.tenant_id,identity_id,invitation.role,'ACTIVE',statement_timestamp()) ON CONFLICT(tenant_id,user_id) DO UPDATE SET role=EXCLUDED.role,status='ACTIVE',joined_at=EXCLUDED.joined_at,updated_at=statement_timestamp();
+   SET CONSTRAINTS public.membership_requires_active_owner IMMEDIATE; SET CONSTRAINTS public.membership_requires_active_owner DEFERRED;
    UPDATE public.tenant_invitation SET status='ACCEPTED',accepted_by_user_id=identity_id,accepted_at=statement_timestamp() WHERE id=invitation.id;
    INSERT INTO public.audit_event(tenant_id,actor_type,actor_id,action,object_type,object_id,request_id) SELECT invitation.tenant_id,'MEMBER',m.id,'invitation.accepted','tenant_invitation',invitation.id,audit_request_id FROM public.tenant_member m WHERE m.tenant_id=invitation.tenant_id AND m.user_id=identity_id;
    RETURN jsonb_build_object('data',jsonb_build_object('id',invitation.id));

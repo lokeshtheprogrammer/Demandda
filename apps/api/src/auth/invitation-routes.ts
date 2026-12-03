@@ -23,8 +23,8 @@ function bodyObject(value: unknown): Record<string, unknown> | undefined {
 export function registerInvitations(
   adapter: FastifyAdapter,
   store: IdentityStore | null,
-  origin?: string,
-  hmacSecret = process.env.EMAIL_LOOKUP_HMAC_SECRET ?? "",
+  origin: string | undefined,
+  hmacSecret: string,
 ) {
   const server = adapter.getInstance();
   server.route<{ Params: { id: string } }>({

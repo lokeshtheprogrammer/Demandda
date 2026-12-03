@@ -42,7 +42,12 @@ export function registerAuth(
   registerCapacity(adapter, store, config?.appOrigin);
   registerFacts(adapter, store, config?.appOrigin);
   registerSettings(adapter, store, config?.appOrigin);
-  registerInvitations(adapter, store, config?.appOrigin);
+  registerInvitations(
+    adapter,
+    store,
+    config?.appOrigin,
+    config?.emailLookupHmacSecret ?? "",
+  );
   let provider: Promise<oidc.Configuration> | undefined;
   const discover = () =>
     (provider ??= oidc

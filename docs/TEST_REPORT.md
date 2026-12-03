@@ -114,3 +114,16 @@ Hosted CI passed at `9509963` (run `47058953523`).
 | `apps/web/test/authenticated/workspaces.spec.ts` | Create base, ingest document, and search result through the browser.                                                                                                       |
 
 Known limits: chunking is fixed-width (800 characters), search uses the `simple` configuration without stemming, and vector retrieval is deferred.
+
+## S2 onboarding and domain wiring verification
+
+Hosted CI passed at `295d3eb` (run `47062256367`), after a CI fix that builds `@demandda/domain` before the OIDC API build (run `47061616344` had failed on that module resolution).
+
+| Evidence                                         | Coverage                                                                                                                                                             |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/security/tenant-boundary.sql`             | Fresh workspace starts at step 0 with five steps; advance without data is rejected; advance without audit request id is rejected; non-member workspace is not found. |
+| `apps/api/test/oidc.integration.mjs`             | Stored step is capped by data and reported as satisfied; forged CSRF 403; valid advance to step 4 with one audit row; revoked member 404.                            |
+| `apps/web/test/authenticated/workspaces.spec.ts` | Wizard shows zero of five, confirms step 1 through the UI, and shows one of five.                                                                                    |
+| `packages/domain` via `apps/api`                 | Economics route rejects domain-invalid versions (currency, negative money, margin range, window order) before SQL runs.                                              |
+
+Known gap: the settings endpoint can still write `onboarding_step`; the wizard ignores any value the data does not support, but the stored value itself is not yet restricted.

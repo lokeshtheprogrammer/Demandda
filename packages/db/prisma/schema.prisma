@@ -106,6 +106,9 @@ model Tenant {
   businessCapabilities BusinessCapability[]
   customerPersonas     CustomerPersona[]
   evidenceRecords      EvidenceRecord[]
+  knowledgeBases       KnowledgeBase[]
+  knowledgeDocuments   KnowledgeDocument[]
+  knowledgeChunks      KnowledgeChunk[]
 
   @@map("tenant")
 }
@@ -478,4 +481,57 @@ model EvidenceRecord {
   @@unique([tenantId, id])
   @@index([tenantId, subjectKind, subjectId], map: "evidence_record_tenant_id_subject_idx")
   @@map("evidence_record")
+}
+
+model KnowledgeBase {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  name        String    @db.VarChar(100)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  documents   KnowledgeDocument[]
+  chunks      KnowledgeChunk[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@map("knowledge_base")
+}
+
+model KnowledgeDocument {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  knowledgeBaseId String   @map("knowledge_base_id") @db.Uuid
+  title           String   @db.VarChar(200)
+  bodyText        String   @map("body_text")
+  sha256          String   @db.Char(64)
+  chunkCount      Int      @default(0) @map("chunk_count")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  base            KnowledgeBase @relation(fields: [tenantId, knowledgeBaseId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  chunks          KnowledgeChunk[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, knowledgeBaseId, sha256])
+  @@map("knowledge_document")
+}
+
+model KnowledgeChunk {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  knowledgeBaseId String   @map("knowledge_base_id") @db.Uuid
+  documentId      String   @map("document_id") @db.Uuid
+  ordinal         Int
+  content         String   @db.VarChar(1000)
+  searchVector    Unsupported("tsvector")? @default(dbgenerated("to_tsvector('simple'::regconfig, (content)::text)")) @map("search_vector")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  base            KnowledgeBase    @relation(fields: [tenantId, knowledgeBaseId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  document        KnowledgeDocument @relation(fields: [tenantId, documentId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, documentId, ordinal])
+  @@index([searchVector], map: "knowledge_chunk_search_vector_idx", type: Gin)
+  @@index([tenantId, knowledgeBaseId], map: "knowledge_chunk_tenant_id_base_idx")
+  @@map("knowledge_chunk")
 }

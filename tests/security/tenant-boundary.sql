@@ -468,4 +468,70 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT twin_check;
 
+SAVEPOINT knowledge_check;
+RESET ROLE;
+INSERT INTO identity_session (token_hash, user_id, expires_at)
+VALUES ('synthetic-knowledge-session', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    base_id text;
+    doc_id text;
+    body text := repeat('Cold storage holds 500 pallets per week. ', 60);
+BEGIN
+    res := public.workspace_knowledge('synthetic-knowledge-session', '20000000-0000-4000-8000-000000000001', 'create_base',
+        '{"name":"Product manuals"}'::jsonb, 'kb-req-1');
+    base_id := res->'data'->>'id';
+    IF base_id IS NULL THEN RAISE EXCEPTION 'Expected knowledge base id, got %', res; END IF;
+
+    res := public.workspace_knowledge('synthetic-knowledge-session', '20000000-0000-4000-8000-000000000001', 'create_base',
+        '{"name":"Product manuals"}'::jsonb, 'kb-req-2');
+    IF res->>'code' <> 'KNOWLEDGE_EXISTS' THEN RAISE EXCEPTION 'Duplicate base accepted: %', res; END IF;
+
+    res := public.workspace_knowledge('synthetic-knowledge-session', '20000000-0000-4000-8000-000000000001', 'add_document',
+        jsonb_build_object('knowledgeBaseId', base_id, 'title', 'Warehouse handbook', 'bodyText', body), 'kb-req-3');
+    doc_id := res->'data'->>'id';
+    IF doc_id IS NULL OR (res->'data'->>'chunkCount')::int < 3 THEN RAISE EXCEPTION 'Document ingest failed: %', res; END IF;
+
+    res := public.workspace_knowledge('synthetic-knowledge-session', '20000000-0000-4000-8000-000000000001', 'add_document',
+        jsonb_build_object('knowledgeBaseId', base_id, 'title', 'Warehouse handbook copy', 'bodyText', body), 'kb-req-4');
+    IF res->>'code' <> 'KNOWLEDGE_EXISTS' THEN RAISE EXCEPTION 'Duplicate document accepted: %', res; END IF;
+
+    res := public.workspace_knowledge('synthetic-knowledge-session', '20000000-0000-4000-8000-000000000001', 'add_document',
+        jsonb_build_object('knowledgeBaseId', '90000000-0000-4000-8000-000000000009', 'title', 'Orphan', 'bodyText', 'Orphan body text'), 'kb-req-5');
+    IF res->>'code' <> 'KNOWLEDGE_BASE_NOT_FOUND' THEN RAISE EXCEPTION 'Unknown base accepted: %', res; END IF;
+
+    res := public.workspace_knowledge('synthetic-knowledge-session', '20000000-0000-4000-8000-000000000001', 'search',
+        '{"query":"pallets"}'::jsonb);
+    IF jsonb_array_length(res->'data') < 1 THEN RAISE EXCEPTION 'Lexical search found nothing: %', res; END IF;
+
+    res := public.workspace_knowledge('synthetic-knowledge-session', '20000000-0000-4000-8000-000000000001', 'search',
+        '{"query":"x"}'::jsonb);
+    IF res->>'code' <> 'INVALID_KNOWLEDGE' THEN RAISE EXCEPTION 'Short query accepted: %', res; END IF;
+
+    res := public.workspace_knowledge('synthetic-knowledge-session', '20000000-0000-4000-8000-000000000002', 'search',
+        '{"query":"pallets"}'::jsonb);
+    IF res->>'code' IS DISTINCT FROM 'WORKSPACE_NOT_FOUND'
+       AND coalesce(jsonb_array_length(res->'data'), -1) <> 0 THEN
+        RAISE EXCEPTION 'Tenant B searched tenant A knowledge: %', res;
+    END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM knowledge_chunk WHERE document_id = (
+          SELECT id FROM knowledge_document WHERE tenant_id = '20000000-0000-4000-8000-000000000001' LIMIT 1)) <>
+       (SELECT chunk_count FROM knowledge_document WHERE tenant_id = '20000000-0000-4000-8000-000000000001' LIMIT 1) THEN
+        RAISE EXCEPTION 'Stored chunk_count disagrees with chunk rows';
+    END IF;
+    IF (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'knowledge.base_created') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'knowledge.document_added') <> 1 THEN
+        RAISE EXCEPTION 'Unexpected knowledge audit trail';
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT knowledge_check;
+
 ROLLBACK;

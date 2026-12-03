@@ -85,7 +85,7 @@ test("OIDC users can create and switch workspaces and sign out", async ({
 
   await page.getByRole("link", { name: "View offerings" }).click();
   await expect(page.getByText("No offerings recorded.")).toBeVisible();
-  await page.getByLabel("SKU").fill("plant-001");
+  await page.getByLabel("SKU").fill("plant-" + fixture);
   await page.getByLabel("Offering name").fill("Commercial planter");
   await page.getByLabel("Category").fill("Plants");
   await page.getByLabel("Unit code").fill("plant");
@@ -190,6 +190,31 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await page.getByLabel("Category").fill("Logistics");
   await page.getByRole("button", { name: "Save capability" }).click();
   await expect(page.getByRole("heading", { name: "Cold chain" })).toBeVisible();
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
+  await page.getByRole("link", { name: "View knowledge base" }).click();
+  const baseName = "Product manuals " + fixture;
+  const documentTitle = "Warehouse handbook " + fixture;
+  await page.getByLabel("Knowledge base name").fill(baseName);
+  await page.getByRole("button", { name: "Save knowledge base" }).click();
+  await expect(page.getByRole("heading", { name: baseName })).toBeVisible();
+  await page
+    .getByRole("combobox", { name: /^Knowledge base/ })
+    .selectOption({ label: baseName });
+  await page.getByLabel("Document title").fill(documentTitle);
+  await page
+    .getByLabel("Document text")
+    .fill("Cold storage holds 500 pallets per week. ".repeat(60));
+  await page.getByRole("button", { name: "Save document" }).click();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: /Document saved in \d+ passages/ }),
+  ).toBeVisible();
+  await page.getByLabel("Search text").fill("pallets");
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(
+    page.getByRole("heading", { name: documentTitle }).first(),
+  ).toBeVisible();
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page.getByRole("link", { name: "Workspace settings" }).click();
   await page.getByLabel("Retention days").fill("90");

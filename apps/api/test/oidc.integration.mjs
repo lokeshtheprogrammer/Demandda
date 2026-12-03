@@ -6,6 +6,8 @@ import { Pool } from "pg";
 import { createApp } from "../dist/app.js";
 
 const origin = "https://app.example.invalid";
+// Per-run suffix keeps workspace slugs unique when the disposable database is reused locally.
+const runSuffix = Date.now().toString(36);
 const path = "/api/v1/auth";
 const adminUrl = process.env.MIGRATION_DATABASE_URL;
 const authUrl = process.env.DEMANDDA_TEST_AUTH_DATABASE_URL;
@@ -191,7 +193,7 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     });
   const details = {
     name: "First workspace",
-    slug: "first-workspace",
+    slug: `first-workspace-${runSuffix}`,
     timezone: "UTC",
     locale: "en",
     currency: "INR",
@@ -249,7 +251,7 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   const secondSession = (await session(secondCookie)).json();
   const secondWorkspace = await create(secondCookie, secondSession.csrfToken, {
     ...details,
-    slug: "second-workspace",
+    slug: `second-workspace-${runSuffix}`,
     name: "Second workspace",
   });
   assert.equal(secondWorkspace.statusCode, 201);
@@ -475,7 +477,7 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
 
   const offeringsUrl = workspaces + "/" + workspaceId + "/twin/offerings";
   const newOffering = {
-    sku: "plant-001",
+    sku: `plant-${runSuffix}`,
     name: "Commercial planter",
     description: "",
     category: "Plants",
@@ -518,8 +520,12 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   assert.equal(persistedOffering.priceMaxMicro, "250100000");
   assert.equal(persistedOffering.minOrder, "10.500000");
   assert.equal(
-    (await offering(rotatedCookie, { ...newOffering, sku: "PLANT-001" }))
-      .statusCode,
+    (
+      await offering(rotatedCookie, {
+        ...newOffering,
+        sku: newOffering.sku.toUpperCase(),
+      })
+    ).statusCode,
     409,
   );
   assert.equal(
@@ -1192,6 +1198,119 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     ).statusCode,
     404,
   );
+
+  const knowledge = (cookie, csrf, payload) =>
+    app.inject({
+      method: payload ? "POST" : "GET",
+      url: workspaces + "/" + workspaceId + "/knowledge",
+      headers: payload ? { cookie, origin, "x-csrf-token": csrf } : { cookie },
+      payload,
+    });
+  assert.equal(
+    (
+      await app.inject({
+        method: "GET",
+        url: workspaces + "/" + workspaceId + "/knowledge",
+      })
+    ).statusCode,
+    401,
+  );
+  assert.deepEqual((await knowledge(rotatedCookie)).json(), { data: [] });
+  assert.equal(
+    (
+      await knowledge(rotatedCookie, "forged-token", {
+        operation: "create_base",
+        name: "Route manuals",
+      })
+    ).statusCode,
+    403,
+  );
+  const baseCreate = await knowledge(rotatedCookie, signedIn.csrfToken, {
+    operation: "create_base",
+    name: "Route manuals",
+  });
+  assert.equal(baseCreate.statusCode, 201);
+  const knowledgeBaseId = baseCreate.json().data.id;
+  assert.equal(
+    (
+      await knowledge(rotatedCookie, signedIn.csrfToken, {
+        operation: "create_base",
+        name: "Route manuals",
+      })
+    ).statusCode,
+    409,
+  );
+  assert.equal(
+    (
+      await knowledge(rotatedCookie, signedIn.csrfToken, {
+        operation: "add_document",
+        knowledgeBaseId: "90000000-0000-4000-8000-000000000009",
+        title: "Orphan",
+        bodyText: "Orphan body text",
+      })
+    ).statusCode,
+    404,
+  );
+  const bodyText = "Cold storage holds 500 pallets per week. ".repeat(60);
+  const documentAdd = await knowledge(rotatedCookie, signedIn.csrfToken, {
+    operation: "add_document",
+    knowledgeBaseId,
+    title: "Warehouse handbook",
+    bodyText,
+  });
+  assert.equal(documentAdd.statusCode, 201);
+  assert.ok(documentAdd.json().data.chunkCount >= 3);
+  assert.equal(
+    (
+      await knowledge(rotatedCookie, signedIn.csrfToken, {
+        operation: "add_document",
+        knowledgeBaseId,
+        title: "Warehouse handbook copy",
+        bodyText,
+      })
+    ).statusCode,
+    409,
+  );
+  const search = await knowledge(rotatedCookie, signedIn.csrfToken, {
+    operation: "search",
+    query: "pallets",
+  });
+  assert.equal(search.statusCode, 200);
+  assert.ok(search.json().data.length >= 1);
+  assert.equal(
+    (
+      await knowledge(rotatedCookie, signedIn.csrfToken, {
+        operation: "search",
+        query: "x",
+      })
+    ).statusCode,
+    422,
+  );
+  assert.equal(
+    (
+      await knowledge(rotatedCookie, signedIn.csrfToken, {
+        operation: "rename",
+      })
+    ).statusCode,
+    422,
+  );
+  assert.equal(
+    (
+      await knowledge(secondCookie, secondSession.csrfToken, {
+        operation: "search",
+        query: "pallets",
+      })
+    ).statusCode,
+    404,
+  );
+  const knowledgeAudit = await admin.query(
+    "SELECT action, count(*)::int AS n FROM audit_event WHERE tenant_id = $1 AND action LIKE 'knowledge.%' GROUP BY action ORDER BY action",
+    [workspaceId],
+  );
+  assert.deepEqual(knowledgeAudit.rows, [
+    { action: "knowledge.base_created", n: 1 },
+    { action: "knowledge.document_added", n: 1 },
+  ]);
 
   await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [
     workspaceId,

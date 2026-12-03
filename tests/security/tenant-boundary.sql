@@ -1529,6 +1529,16 @@ ROLLBACK TO SAVEPOINT privacy_check;
 -- S6 commercial analytics: read-only, member-only, no raw personal fields.
 SAVEPOINT analytics_check;
 RESET ROLE;
+INSERT INTO user_account (id, oidc_issuer, oidc_subject)
+VALUES ('10000000-0000-4000-8000-000000000012', 'https://identity.example.invalid', 'synthetic-privacy-reviewer')
+ON CONFLICT DO NOTHING;
+INSERT INTO tenant_member (id, tenant_id, user_id, role, status)
+VALUES ('30000000-0000-4000-8000-000000000013', '20000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000012', 'REVIEWER', 'ACTIVE')
+ON CONFLICT DO NOTHING;
+INSERT INTO identity_session (token_hash, user_id, expires_at) VALUES
+('synthetic-privacy-owner', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour'),
+('synthetic-privacy-reviewer', '10000000-0000-4000-8000-000000000012', now() + interval '1 hour');
 SET LOCAL ROLE demandda_identity;
 DO $$
 DECLARE

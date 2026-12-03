@@ -4,6 +4,7 @@ CREATE TYPE public.invitation_status AS ENUM ('PENDING', 'ACCEPTED', 'REVOKED', 
 ALTER TABLE public.user_account ADD COLUMN email_lookup_hmac char(64);
 GRANT INSERT (email_lookup_hmac) ON public.user_account TO demandda_identity;
 GRANT UPDATE (email_lookup_hmac, updated_at) ON public.user_account TO demandda_identity;
+GRANT SELECT (email_lookup_hmac) ON public.user_account TO demandda_workspace_guard;
 ALTER TABLE public.identity_session ADD COLUMN issued_at timestamptz NOT NULL DEFAULT statement_timestamp();
 
 CREATE TABLE public.tenant_invitation (

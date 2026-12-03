@@ -17,18 +17,23 @@ WORK_DIR="$(mktemp -d)"
 DUMP="${WORK_DIR}/demandda.dump"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
-echo "tool_pg_dump=$(pg_dump --version)"
-pg_dump --format=custom --no-owner --no-privileges --file "${DUMP}" "${SRC_URL}"
+# Tools come from the same PostgreSQL major version as the server, so the dump does
+# not carry settings that the server cannot read. The image is the CI service image.
+PG_IMAGE="${PG_IMAGE:-postgres:16.16}"
+pgtool() { docker run --rm --network host -v "${WORK_DIR}:${WORK_DIR}" "${PG_IMAGE}" "$@"; }
+
+echo "tool_pg_dump=$(pgtool pg_dump --version)"
+pgtool pg_dump --format=custom --no-owner --no-privileges --file "${DUMP}" "${SRC_URL}"
 echo "dump_bytes=$(wc -c < "${DUMP}" | tr -d ' ')"
 
-psql "${ADMIN_URL}" -v ON_ERROR_STOP=1 -q \
+pgtool psql "${ADMIN_URL}" -v ON_ERROR_STOP=1 -q \
   -c "DROP DATABASE IF EXISTS ${DRILL_DB}" \
   -c "CREATE DATABASE ${DRILL_DB}"
-pg_restore --no-owner --no-privileges --exit-on-error -d "${DRILL_URL}" "${DUMP}"
+pgtool pg_restore --no-owner --no-privileges --exit-on-error -d "${DRILL_URL}" "${DUMP}"
 
 for table in tenant tenant_member audit_event lead consent_record engagement_draft data_request; do
-  source_count="$(psql "${SRC_URL}" -At -c "SELECT count(*) FROM public.${table}")"
-  restored_count="$(psql "${DRILL_URL}" -At -c "SELECT count(*) FROM public.${table}")"
+  source_count="$(pgtool psql "${SRC_URL}" -At -c "SELECT count(*) FROM public.${table}")"
+  restored_count="$(pgtool psql "${DRILL_URL}" -At -c "SELECT count(*) FROM public.${table}")"
   echo "rows_${table}: source=${source_count} restored=${restored_count}"
   if [ "${source_count}" != "${restored_count}" ]; then
     echo "drill_result=FAIL mismatch=${table}"
@@ -36,19 +41,19 @@ for table in tenant tenant_member audit_event lead consent_record engagement_dra
   fi
 done
 
-forced_rls="$(psql "${DRILL_URL}" -At -c "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'public.data_request'::regclass")"
+forced_rls="$(pgtool psql "${DRILL_URL}" -At -c "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'public.data_request'::regclass")"
 echo "forced_rls_data_request=${forced_rls}"
 if [ "${forced_rls}" != "t" ]; then
   echo "drill_result=FAIL forced_rls"
   exit 1
 fi
 
-guarded_functions="$(psql "${DRILL_URL}" -At -c "SELECT count(*) FROM pg_proc WHERE proname = 'workspace_data_requests'")"
+guarded_functions="$(pgtool psql "${DRILL_URL}" -At -c "SELECT count(*) FROM pg_proc WHERE proname = 'workspace_data_requests'")"
 echo "guarded_function_workspace_data_requests=${guarded_functions}"
 if [ "${guarded_functions}" != "1" ]; then
   echo "drill_result=FAIL guarded_function"
   exit 1
 fi
 
-psql "${ADMIN_URL}" -v ON_ERROR_STOP=1 -q -c "DROP DATABASE ${DRILL_DB}"
+pgtool psql "${ADMIN_URL}" -v ON_ERROR_STOP=1 -q -c "DROP DATABASE ${DRILL_DB}"
 echo "drill_result=PASS"

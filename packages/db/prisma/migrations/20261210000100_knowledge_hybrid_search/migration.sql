@@ -2,12 +2,18 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS vector;
 ALTER TABLE public.knowledge_chunk ADD COLUMN embedding vector(384);
--- Prisma 7.10 cannot describe HNSW indexes. Keeping this as an expression
--- index makes the PostgreSQL-only operator class invisible to Prisma diff while
--- preserving the cosine ANN index used by the hybrid query below.
+-- Prisma 7.10 cannot describe HNSW indexes. Keep it as a functional index so
+-- Prisma's schema diff does not mistake it for a plain index on `embedding`.
+CREATE FUNCTION public.knowledge_embedding_384(source public.vector)
+RETURNS public.vector(384)
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE
+SET search_path TO pg_catalog AS $$
+BEGIN
+  RETURN source::public.vector(384);
+END $$;
 CREATE INDEX knowledge_chunk_embedding_hnsw_idx
   ON public.knowledge_chunk USING hnsw
-  ((embedding::public.vector(384)) public.vector_cosine_ops)
+  ((public.knowledge_embedding_384(embedding)) public.vector_cosine_ops)
   WITH (m = 16, ef_construction = 64);
 GRANT UPDATE (embedding) ON public.knowledge_chunk TO demandda_workspace_guard;
 
@@ -92,10 +98,10 @@ BEGIN
   ),
   semantic AS (
     SELECT c.id, c.document_id, c.ordinal, c.content, 0::real AS lexical_rank,
-      (c.embedding::public.vector(384) OPERATOR(public.<=>) query_embedding) AS cosine_distance
+      (public.knowledge_embedding_384(c.embedding) OPERATOR(public.<=>) query_embedding) AS cosine_distance
     FROM public.knowledge_chunk c
     WHERE c.tenant_id = workspace_id AND c.embedding IS NOT NULL
-    ORDER BY c.embedding::public.vector(384) OPERATOR(public.<=>) query_embedding, c.id LIMIT 30
+    ORDER BY public.knowledge_embedding_384(c.embedding) OPERATOR(public.<=>) query_embedding, c.id LIMIT 30
   ),
   candidates AS (
     SELECT * FROM lexical UNION ALL SELECT * FROM semantic
@@ -115,6 +121,9 @@ END $$;
 
 ALTER FUNCTION public.workspace_knowledge_set_embeddings(text, uuid, uuid, jsonb) OWNER TO demandda_workspace_guard;
 ALTER FUNCTION public.workspace_knowledge_hybrid_search(text, uuid, text, public.vector) OWNER TO demandda_workspace_guard;
+ALTER FUNCTION public.knowledge_embedding_384(public.vector) OWNER TO demandda_workspace_guard;
+REVOKE ALL ON FUNCTION public.knowledge_embedding_384(public.vector) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.knowledge_embedding_384(public.vector) TO demandda_workspace_guard;
 REVOKE ALL ON FUNCTION public.workspace_knowledge_set_embeddings(text, uuid, uuid, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.workspace_knowledge_hybrid_search(text, uuid, text, public.vector) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.workspace_knowledge_set_embeddings(text, uuid, uuid, jsonb) TO demandda_identity;

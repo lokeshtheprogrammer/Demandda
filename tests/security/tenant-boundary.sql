@@ -534,4 +534,47 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT knowledge_check;
 
+SAVEPOINT onboarding_check;
+RESET ROLE;
+INSERT INTO identity_session (token_hash, user_id, expires_at)
+VALUES ('synthetic-onboarding-session', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+BEGIN
+    res := public.workspace_onboarding('synthetic-onboarding-session', '20000000-0000-4000-8000-000000000001', 'get');
+    IF (res->'data'->>'step')::int <> 0 OR (res->'data'->>'completed')::boolean THEN
+        RAISE EXCEPTION 'Fresh workspace should start at step 0: %', res;
+    END IF;
+    IF jsonb_array_length(res->'data'->'steps') <> 5 THEN
+        RAISE EXCEPTION 'Expected five onboarding steps: %', res;
+    END IF;
+
+    res := public.workspace_onboarding('synthetic-onboarding-session', '20000000-0000-4000-8000-000000000001', 'advance', 'onb-req-1');
+    IF res->>'code' <> 'ONBOARDING_STEP_INCOMPLETE' THEN
+        RAISE EXCEPTION 'Advanced without profile data: %', res;
+    END IF;
+
+    res := public.workspace_onboarding('synthetic-onboarding-session', '20000000-0000-4000-8000-000000000001', 'advance');
+    IF res->>'code' <> 'INVALID_ONBOARDING' THEN
+        RAISE EXCEPTION 'Advance without audit request id accepted: %', res;
+    END IF;
+
+    res := public.workspace_onboarding('synthetic-onboarding-session', '90000000-0000-4000-8000-000000000009', 'get');
+    IF res->>'code' IS DISTINCT FROM 'WORKSPACE_NOT_FOUND' THEN
+        RAISE EXCEPTION 'Non-member workspace onboarding state visible: %', res;
+    END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM audit_event WHERE action = 'onboarding.advanced') THEN
+        RAISE EXCEPTION 'Onboarding advanced without satisfied requirements';
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT onboarding_check;
+
 ROLLBACK;

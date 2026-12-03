@@ -216,6 +216,11 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     page.getByRole("heading", { name: documentTitle }).first(),
   ).toBeVisible();
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
+  await page.getByRole("link", { name: "Continue setup" }).click();
+  await expect(page.getByText("0 of 5 steps complete.")).toBeVisible();
+  await page.getByRole("button", { name: "Confirm step 1" }).click();
+  await expect(page.getByText("1 of 5 steps complete.")).toBeVisible();
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page.getByRole("link", { name: "Workspace settings" }).click();
   await page.getByLabel("Retention days").fill("90");
   await page.getByRole("button", { name: "Save settings" }).click();

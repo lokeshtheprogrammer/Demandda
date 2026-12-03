@@ -1199,6 +1199,33 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     404,
   );
 
+  const onboarding = (cookie, csrf, advance) =>
+    app.inject({
+      method: advance ? "POST" : "GET",
+      url: workspaces + "/" + workspaceId + "/onboarding",
+      headers: advance ? { cookie, origin, "x-csrf-token": csrf } : { cookie },
+      payload: advance ? { operation: "advance" } : undefined,
+    });
+  const initialOnboarding = await onboarding(rotatedCookie);
+  assert.equal(initialOnboarding.statusCode, 200);
+  // Stored step 3 is supported by the workspace data created above.
+  assert.equal(initialOnboarding.json().data.step, 3);
+  assert.equal(initialOnboarding.json().data.steps.length, 5);
+  assert.ok(initialOnboarding.json().data.steps.every((x) => x.satisfied));
+  assert.equal(
+    (await onboarding(rotatedCookie, "forged-token", true)).statusCode,
+    403,
+  );
+  const advanced = await onboarding(rotatedCookie, signedIn.csrfToken, true);
+  assert.equal(advanced.statusCode, 200);
+  assert.equal(advanced.json().data.step, 4);
+  assert.equal((await onboarding(secondCookie)).statusCode, 404);
+  const onboardingAudit = await admin.query(
+    "SELECT count(*)::int AS n FROM audit_event WHERE tenant_id = $1 AND action = 'onboarding.advanced'",
+    [workspaceId],
+  );
+  assert.equal(onboardingAudit.rows[0].n, 1);
+
   const knowledge = (cookie, csrf, payload) =>
     app.inject({
       method: payload ? "POST" : "GET",

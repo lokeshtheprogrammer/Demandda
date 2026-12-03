@@ -1662,13 +1662,13 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   );
 
   // Real workspaces are never flagged as demo workspaces.
-  const listed = await app.inject({
+  const demoCheck = await app.inject({
     method: "GET",
     url: workspaces + "/" + workspaceId,
     headers: { cookie: rotatedCookie },
   });
-  assert.equal(listed.statusCode, 200);
-  assert.equal(listed.json().data.demo_mode, false);
+  assert.equal(demoCheck.statusCode, 200);
+  assert.equal(demoCheck.json().data.demo_mode, false);
 
   const ai = (cookie, csrf, payload) =>
     app.inject({

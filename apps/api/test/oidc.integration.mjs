@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, sign } from "node:crypto";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { Pool } from "pg";
@@ -1963,6 +1963,57 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     (await facts(rotatedCookie, signedIn.csrfToken, fact)).statusCode,
     409,
   );
+
+  // T-23 signed connector webhooks: account binding and event replay protection.
+  const webhookSecret = "test-webhook-secret-never-for-production";
+  const priorWebhookSecret = process.env.DEMANDDA_WEBHOOK_SECRET_NRITAX_AI;
+  process.env.DEMANDDA_WEBHOOK_SECRET_NRITAX_AI = webhookSecret;
+  t.after(() => {
+    if (priorWebhookSecret === undefined)
+      delete process.env.DEMANDDA_WEBHOOK_SECRET_NRITAX_AI;
+    else process.env.DEMANDDA_WEBHOOK_SECRET_NRITAX_AI = priorWebhookSecret;
+  });
+  const webhookAccount = `account-${runSuffix}`;
+  await admin.query(
+    `INSERT INTO connector_config (tenant_id, provider, enabled, updated_by, account_ref)
+     VALUES ($1, 'NRITAX_AI', true, $2, $3)`,
+    [workspaceId, signedIn.userId, webhookAccount],
+  );
+  const webhookBody = JSON.stringify({ event: "lead.updated", id: runSuffix });
+  const webhookTimestamp = String(Math.floor(Date.now() / 1000));
+  const webhookSignature = createHmac("sha256", webhookSecret)
+    .update(`${webhookTimestamp}.${webhookBody}`)
+    .digest("hex");
+  const sendWebhook = (account, event) =>
+    app.inject({
+      method: "POST",
+      url: "/api/v1/connectors/nritax-ai/webhooks",
+      headers: {
+        "content-type": "application/json",
+        "x-demandda-account": account,
+        "x-demandda-event": event,
+        "x-demandda-timestamp": webhookTimestamp,
+        "x-demandda-signature": webhookSignature,
+      },
+      payload: webhookBody,
+    });
+  const mismatchedWebhook = await sendWebhook(
+    `other-${runSuffix}`,
+    `event-mismatch-${runSuffix}`,
+  );
+  assert.equal(mismatchedWebhook.statusCode, 403);
+  assert.equal(mismatchedWebhook.json().code, "ACCOUNT_MISMATCH");
+  const acceptedWebhook = await sendWebhook(
+    webhookAccount,
+    `event-${runSuffix}`,
+  );
+  assert.equal(acceptedWebhook.statusCode, 202, acceptedWebhook.payload);
+  const replayedWebhook = await sendWebhook(
+    webhookAccount,
+    `event-${runSuffix}`,
+  );
+  assert.equal(replayedWebhook.statusCode, 409);
+  assert.equal(replayedWebhook.json().code, "REPLAYED");
 
   const logout = (requestOrigin, csrf) =>
     app.inject({

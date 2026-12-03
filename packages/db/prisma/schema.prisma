@@ -126,6 +126,7 @@ model Tenant {
   storageObjects       StorageObject[]
 
   connectorConfigs         ConnectorConfig[]
+  connectorWebhookReceipts ConnectorWebhookReceipt[]
   engagementKillSwitch     EngagementKillSwitch?
   leads                    Lead[]
   leadStageChanges         LeadStageChange[]
@@ -575,10 +576,25 @@ model ConnectorConfig {
   verifiedUntil DateTime? @map("verified_until") @db.Timestamptz
   updatedBy     String    @map("updated_by") @db.Uuid
   updatedAt     DateTime  @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+  accountRef    String?   @map("account_ref") @db.VarChar(128)
   tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@id([tenantId, provider])
+  @@unique([provider, accountRef], map: "connector_config_provider_account_key")
   @@map("connector_config")
+}
+
+model ConnectorWebhookReceipt {
+  tenantId      String   @map("tenant_id") @db.Uuid
+  provider      String   @db.VarChar(32)
+  eventId       String   @map("event_id") @db.VarChar(128)
+  payloadSha256 String   @map("payload_sha256") @db.Char(64)
+  receivedAt    DateTime @default(dbgenerated("clock_timestamp()")) @map("received_at") @db.Timestamptz
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([provider, eventId])
+  @@index([tenantId, receivedAt], map: "connector_webhook_receipt_tenant_idx")
+  @@map("connector_webhook_receipt")
 }
 
 model EngagementKillSwitch {
@@ -736,6 +752,7 @@ model KnowledgeChunk {
   ordinal         Int
   content         String   @db.VarChar(1000)
   searchVector    Unsupported("tsvector")? @default(dbgenerated("to_tsvector('simple'::regconfig, (content)::text)")) @map("search_vector")
+  embedding       Unsupported("vector(384)")? @map("embedding")
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   base            KnowledgeBase    @relation(fields: [tenantId, knowledgeBaseId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)

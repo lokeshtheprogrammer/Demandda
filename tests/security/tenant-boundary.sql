@@ -480,6 +480,7 @@ DECLARE
     base_id text;
     doc_id text;
     body text := repeat('Cold storage holds 500 pallets per week. ', 60);
+    embedding_text text := '[1,' || array_to_string(array_fill('0'::text, ARRAY[383]), ',') || ']';
 BEGIN
     res := public.workspace_knowledge('synthetic-knowledge-session', '20000000-0000-4000-8000-000000000001', 'create_base',
         '{"name":"Product manuals"}'::jsonb, 'kb-req-1');
@@ -495,6 +496,11 @@ BEGIN
     doc_id := res->'data'->>'id';
     IF doc_id IS NULL OR (res->'data'->>'chunkCount')::int < 3 THEN RAISE EXCEPTION 'Document ingest failed: %', res; END IF;
 
+    res := public.workspace_knowledge_set_embeddings(
+      'synthetic-knowledge-session', '20000000-0000-4000-8000-000000000001', doc_id::uuid,
+      jsonb_build_array(embedding_text, embedding_text, embedding_text, embedding_text));
+    IF res->'data'->>'indexed' <> '4' THEN RAISE EXCEPTION 'Vector indexing failed: %', res; END IF;
+
     res := public.workspace_knowledge('synthetic-knowledge-session', '20000000-0000-4000-8000-000000000001', 'add_document',
         jsonb_build_object('knowledgeBaseId', base_id, 'title', 'Warehouse handbook copy', 'bodyText', body), 'kb-req-4');
     IF res->>'code' <> 'KNOWLEDGE_EXISTS' THEN RAISE EXCEPTION 'Duplicate document accepted: %', res; END IF;
@@ -507,6 +513,13 @@ BEGIN
         '{"query":"pallets"}'::jsonb);
     IF jsonb_array_length(res->'data') < 1 THEN RAISE EXCEPTION 'Lexical search found nothing: %', res; END IF;
 
+    res := public.workspace_knowledge_hybrid_search(
+      'synthetic-knowledge-session', '20000000-0000-4000-8000-000000000001',
+      'cold storage pallets', embedding_text::vector);
+    IF jsonb_array_length(res->'data') < 1 OR res->'data'->0->>'rank' IS NULL THEN
+      RAISE EXCEPTION 'Hybrid search returned no ranked matches: %', res;
+    END IF;
+
     res := public.workspace_knowledge('synthetic-knowledge-session', '20000000-0000-4000-8000-000000000001', 'search',
         '{"query":"x"}'::jsonb);
     IF res->>'code' <> 'INVALID_KNOWLEDGE' THEN RAISE EXCEPTION 'Short query accepted: %', res; END IF;
@@ -517,6 +530,12 @@ BEGIN
        AND coalesce(jsonb_array_length(res->'data'), -1) <> 0 THEN
         RAISE EXCEPTION 'Tenant B searched tenant A knowledge: %', res;
     END IF;
+    res := public.workspace_knowledge_hybrid_search(
+      'synthetic-knowledge-session', '20000000-0000-4000-8000-000000000002',
+      'cold storage pallets', embedding_text::vector);
+    IF res->>'code' <> 'WORKSPACE_NOT_FOUND' THEN
+      RAISE EXCEPTION 'Tenant B accessed hybrid search in tenant A: %', res;
+    END IF;
 END $$;
 
 RESET ROLE;
@@ -526,6 +545,11 @@ BEGIN
           SELECT id FROM knowledge_document WHERE tenant_id = '20000000-0000-4000-8000-000000000001' LIMIT 1)) <>
        (SELECT chunk_count FROM knowledge_document WHERE tenant_id = '20000000-0000-4000-8000-000000000001' LIMIT 1) THEN
         RAISE EXCEPTION 'Stored chunk_count disagrees with chunk rows';
+    END IF;
+    IF (SELECT count(*) FROM knowledge_chunk WHERE document_id = (
+          SELECT id FROM knowledge_document WHERE tenant_id = '20000000-0000-4000-8000-000000000001' LIMIT 1)
+          AND embedding IS NOT NULL) < 3 THEN
+        RAISE EXCEPTION 'Expected vector embeddings on indexed knowledge chunks';
     END IF;
     IF (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'knowledge.base_created') <> 1
        OR (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'knowledge.document_added') <> 1 THEN
@@ -1561,5 +1585,41 @@ BEGIN
     END IF;
 END $$;
 ROLLBACK TO SAVEPOINT analytics_check;
+
+SAVEPOINT webhook_check;
+RESET ROLE;
+INSERT INTO connector_config (tenant_id, provider, enabled, updated_by, account_ref)
+VALUES ('20000000-0000-4000-8000-000000000001', 'NRITAX_AI', true, '10000000-0000-4000-8000-000000000001', 'acct-fixture-a');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    digest text := repeat('c', 64);
+BEGIN
+    res := public.connector_webhook_accept('NRITAX_AI', 'acct-fixture-a', 'evt-1', digest);
+    IF res->'data'->>'accepted' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Bound delivery rejected: %', res; END IF;
+
+    res := public.connector_webhook_accept('NRITAX_AI', 'acct-fixture-a', 'evt-1', digest);
+    IF res->>'code' <> 'REPLAYED' THEN RAISE EXCEPTION 'Replayed event accepted: %', res; END IF;
+
+    res := public.connector_webhook_accept('NRITAX_AI', 'acct-unbound', 'evt-2', digest);
+    IF res->>'code' <> 'ACCOUNT_MISMATCH' THEN RAISE EXCEPTION 'Unbound account accepted: %', res; END IF;
+
+    res := public.connector_webhook_accept('NRITAX_AI', 'acct-fixture-a', 'evt-3', 'not-a-digest');
+    IF res->>'code' <> 'INVALID_WEBHOOK' THEN RAISE EXCEPTION 'Malformed digest accepted: %', res; END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM connector_webhook_receipt WHERE tenant_id = '20000000-0000-4000-8000-000000000001') <> 1 THEN
+        RAISE EXCEPTION 'Expected exactly one webhook receipt for tenant A';
+    END IF;
+    IF EXISTS (SELECT 1 FROM connector_webhook_receipt WHERE tenant_id = '20000000-0000-4000-8000-000000000002') THEN
+        RAISE EXCEPTION 'Tenant B holds webhook receipts';
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT webhook_check;
 
 ROLLBACK;

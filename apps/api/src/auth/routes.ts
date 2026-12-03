@@ -27,6 +27,7 @@ import {
 import { registerWorkspaces } from "./workspace-routes.js";
 import { registerSettings } from "./settings-routes.js";
 import { registerInvitations } from "./invitation-routes.js";
+import { registerWebhooks } from "./webhook-routes.js";
 import type { AuthConfig } from "./config.js";
 import {
   attemptSeconds,
@@ -71,6 +72,7 @@ export function registerAuth(
     loadS3Settings(process.env),
   );
   registerOnboarding(adapter, store, config?.appOrigin);
+  registerWebhooks(adapter, store);
   registerSettings(adapter, store, config?.appOrigin);
   registerInvitations(
     adapter,

@@ -1,4 +1,5 @@
 import type { FastifyAdapter } from "@nestjs/platform-fastify";
+import { hashedEmbedding, toPgVector } from "@demandda/domain/embedding";
 import { digest, type IdentityStore } from "./store.js";
 import { readSessionCookie, validCsrf } from "./session-cookie.js";
 
@@ -18,6 +19,7 @@ const errors = {
 } as const;
 
 type Operation = (typeof operations)[number];
+type Result = { code: string } | { data: unknown };
 
 // Shape checks only; the guarded SQL function enforces tenant scope, name and
 // size rules, duplicate detection, chunking and the audit trail.
@@ -58,6 +60,33 @@ export function registerKnowledge(
         !validCsrf(session, request.headers["x-csrf-token"])
       )
         return reply.code(403).send({ code: "CSRF_REJECTED" });
+      if (input.operation === "search") {
+        const query = input.payload.query;
+        if (typeof query !== "string")
+          return reply.code(422).send({ code: "INVALID_KNOWLEDGE" });
+        const vector = hashedEmbedding(query);
+        if (!vector) return reply.code(422).send({ code: "INVALID_KNOWLEDGE" });
+        return runHybridSearch(
+          request,
+          reply,
+          store,
+          session,
+          query,
+          toPgVector(vector),
+        );
+      }
+      if (input.operation === "add_document") {
+        const body = input.payload.bodyText;
+        if (typeof body !== "string")
+          return reply.code(422).send({ code: "INVALID_KNOWLEDGE" });
+        input.payload = {
+          ...input.payload,
+          embeddings: splitKnowledgeText(body).map((chunk) => {
+            const vector = hashedEmbedding(chunk);
+            return vector ? toPgVector(vector) : null;
+          }),
+        };
+      }
       return run(
         request,
         reply,
@@ -65,10 +94,50 @@ export function registerKnowledge(
         input.operation,
         input.payload,
         session,
-        input.operation === "search" ? 200 : 201,
+        201,
       );
     },
   });
+}
+
+function splitKnowledgeText(body: string) {
+  const chars = Array.from(body);
+  const chunks: string[] = [];
+  for (let pos = 0; pos < chars.length; pos += 800) {
+    const chunk = chars
+      .slice(pos, pos + 800)
+      .join("")
+      .trim();
+    if (chunk) chunks.push(chunk);
+  }
+  return chunks;
+}
+
+async function runHybridSearch(
+  request: { params: { id: string } },
+  reply: { code: (status: number) => { send: (body: unknown) => unknown } },
+  store: IdentityStore | null,
+  session: string,
+  query: string,
+  embedding: string,
+) {
+  if (!store) return reply.code(401).send({ code: "UNAUTHENTICATED" });
+  if (!uuid.test(request.params.id))
+    return reply.code(404).send({ code: "WORKSPACE_NOT_FOUND" });
+  try {
+    const { rows } = await store.pool.query<{ result: Result }>(
+      "SELECT workspace_knowledge_hybrid_search($1,$2::uuid,$3,$4::vector) AS result",
+      [digest(session), request.params.id, query, embedding],
+    );
+    const result = rows[0].result;
+    if ("code" in result)
+      return reply
+        .code(errors[result.code as keyof typeof errors] ?? 422)
+        .send(result);
+    return reply.code(200).send(result);
+  } catch {
+    return reply.code(503).send({ code: "KNOWLEDGE_SERVICE_UNAVAILABLE" });
+  }
 }
 
 async function run(
@@ -92,7 +161,7 @@ async function run(
     return reply.code(404).send({ code: "WORKSPACE_NOT_FOUND" });
   try {
     const { rows } = await store.pool.query<{
-      result: { code: keyof typeof errors } | { data: unknown };
+      result: Result;
     }>("SELECT workspace_knowledge($1,$2::uuid,$3,$4::jsonb,$5) AS result", [
       digest(session),
       params.id,
@@ -101,7 +170,35 @@ async function run(
       request.id,
     ]);
     const result = rows[0].result;
-    if ("code" in result) return reply.code(errors[result.code]).send(result);
+    if ("code" in result)
+      return reply
+        .code(errors[result.code as keyof typeof errors] ?? 422)
+        .send(result);
+    if (
+      operation === "add_document" &&
+      payload &&
+      typeof payload === "object"
+    ) {
+      const documentId = (result.data as { id?: unknown }).id;
+      const embeddings = (payload as { embeddings?: unknown }).embeddings;
+      if (typeof documentId === "string" && Array.isArray(embeddings)) {
+        try {
+          // Indexing can be retried independently; the lexical document remains
+          // readable if an embedding write is temporarily unavailable.
+          await store.pool.query(
+            "SELECT workspace_knowledge_set_embeddings($1,$2::uuid,$3::uuid,$4::jsonb) AS result",
+            [
+              digest(session),
+              params.id,
+              documentId,
+              JSON.stringify(embeddings),
+            ],
+          );
+        } catch {
+          // Do not log content or embeddings; lexical retrieval remains usable.
+        }
+      }
+    }
     return reply.code(successStatus).send(result);
   } catch {
     return reply.code(503).send({ code: "KNOWLEDGE_SERVICE_UNAVAILABLE" });

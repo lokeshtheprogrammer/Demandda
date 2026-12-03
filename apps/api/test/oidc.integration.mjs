@@ -1383,6 +1383,12 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   });
   assert.equal(search.statusCode, 200);
   assert.ok(search.json().data.length >= 1);
+  assert.equal(typeof search.json().data[0].rank, "number");
+  const embeddedChunks = await admin.query(
+    "SELECT count(*)::int AS n FROM knowledge_chunk WHERE tenant_id = $1 AND document_id = $2 AND embedding IS NOT NULL",
+    [workspaceId, documentAdd.json().data.id],
+  );
+  assert.equal(embeddedChunks.rows[0].n, documentAdd.json().data.chunkCount);
   assert.equal(
     (
       await knowledge(rotatedCookie, signedIn.csrfToken, {

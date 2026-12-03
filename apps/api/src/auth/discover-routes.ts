@@ -361,7 +361,6 @@ async function createMatch(
         `${found.signal.title} ${found.signal.summary}`,
         `${found.target.name} ${found.target.category} ${found.target.description}`,
       ),
-      capacityState,
     };
     const fitScore = scoreOpportunity({
       ...inputs,

@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { UnrecoverableError } from "bullmq";
 import { parsePayload } from "../dist/payload.js";
 import { verifyLease } from "../dist/fence.js";
-import { dueOccurrence, occurrenceKey } from "../dist/scheduler.js";
+import {
+  dueLocalOccurrence,
+  dueOccurrence,
+  occurrenceKey,
+} from "../dist/scheduler.js";
 import { isTerminal } from "../dist/runtime.js";
 import {
   QUEUE_NAMES,
@@ -159,6 +163,39 @@ test("weekly cadence steps seven days and unknown cadence is rejected", () => {
       }),
     /unsupported cadence/,
   );
+});
+
+test("local schedules keep wall time across DST and resolve gaps and folds deterministically", () => {
+  const spring = dueLocalOccurrence({
+    scheduleId: schedule,
+    cadence: "DAILY",
+    anchorLocal: "2030-03-09T09:00",
+    timeZone: "America/New_York",
+    lastDispatchedAt: new Date("2030-03-09T14:00:00.000Z"),
+    now: new Date("2030-03-10T14:30:00.000Z"),
+  });
+  assert.equal(spring.dispatch.at.toISOString(), "2030-03-10T13:00:00.000Z");
+  assert.equal(spring.skipped, 0);
+
+  const gap = dueLocalOccurrence({
+    scheduleId: schedule,
+    cadence: "DAILY",
+    anchorLocal: "2030-03-10T02:30",
+    timeZone: "America/New_York",
+    lastDispatchedAt: null,
+    now: new Date("2030-03-10T08:00:00.000Z"),
+  });
+  assert.equal(gap.dispatch.at.toISOString(), "2030-03-10T07:00:00.000Z");
+
+  const fold = dueLocalOccurrence({
+    scheduleId: schedule,
+    cadence: "DAILY",
+    anchorLocal: "2030-11-03T01:30",
+    timeZone: "America/New_York",
+    lastDispatchedAt: null,
+    now: new Date("2030-11-03T08:00:00.000Z"),
+  });
+  assert.equal(fold.dispatch.at.toISOString(), "2030-11-03T05:30:00.000Z");
 });
 
 test("retries are spent or unrecoverable failures are terminal", () => {

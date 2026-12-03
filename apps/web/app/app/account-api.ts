@@ -20,4 +20,5 @@ export type Workspace = {
   name: string;
   status: "ACTIVE" | "SUSPENDED";
   role: string;
+  demo_mode: boolean;
 };

@@ -6,7 +6,8 @@
     "validate": "prisma validate",
     "generate": "prisma generate",
     "migrate": "prisma migrate dev",
-    "deploy": "prisma migrate deploy"
+    "deploy": "prisma migrate deploy",
+    "seed:demo": "prisma db execute --file prisma/seed/demo-workspaces.sql"
   },
   "dependencies": {
     "@prisma/client": "7.10.1"

@@ -17,6 +17,7 @@
     "db:generate": "pnpm --filter @demandda/db generate",
     "db:migrate:dev": "pnpm --filter @demandda/db migrate",
     "db:migrate:deploy": "pnpm --filter @demandda/db run deploy",
+    "db:seed:demo": "pnpm --filter @demandda/db seed:demo",
     "test:security": "pnpm --filter @demandda/db exec prisma db execute --file ../../tests/security/tenant-boundary.sql",
     "test:e2e": "pnpm --filter @demandda/web test:e2e"
   },

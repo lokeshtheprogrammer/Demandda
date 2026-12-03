@@ -273,17 +273,6 @@ async function createMatch(
   requestId: string,
 ) {
   try {
-    const context = await call(
-      store,
-      session,
-      workspaceId,
-      "context",
-      payload,
-      null,
-    );
-    if ("code" in context) return respond(reply, context, 201);
-    const found = context.data as MatchContext;
-    const now = new Date();
     const requestedUnits = payload.requestedUnits;
     const windowStart = payload.windowStart;
     const windowEnd = payload.windowEnd;
@@ -305,6 +294,18 @@ async function createMatch(
     ) {
       return reply.code(422).send({ code: "INVALID_CAPACITY" });
     }
+
+    const context = await call(
+      store,
+      session,
+      workspaceId,
+      "context",
+      payload,
+      null,
+    );
+    if ("code" in context) return respond(reply, context, 201);
+    const found = context.data as MatchContext;
+    const now = new Date();
 
     let capacityState: (typeof capacityStates)[number] = "NOT_REQUESTED";
     if (hasCapacityInput) {

@@ -1498,6 +1498,75 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     { action: "discover.signal_created", n: 1 },
   ]);
 
+  // S5 engagement: auth, CSRF, validation, lead and draft creation, approval gate.
+  const engagement = (cookie, csrf, payload) =>
+    app.inject({
+      method: payload ? "POST" : "GET",
+      url: workspaces + "/" + workspaceId + "/engagement",
+      headers: payload ? { cookie, origin, "x-csrf-token": csrf } : { cookie },
+      payload,
+    });
+  assert.equal(
+    (
+      await app.inject({
+        method: "GET",
+        url: workspaces + "/" + workspaceId + "/engagement",
+      })
+    ).statusCode,
+    401,
+  );
+  const engEmpty = await engagement(rotatedCookie);
+  assert.equal(engEmpty.statusCode, 200);
+  assert.deepEqual(engEmpty.json().data.leads, []);
+  assert.equal(engEmpty.json().data.killSwitch.engaged, false);
+  assert.equal(
+    (
+      await engagement(rotatedCookie, "forged-token", {
+        operation: "create_lead",
+        displayName: "Forged lead",
+        sourceKind: "REFERRAL",
+      })
+    ).statusCode,
+    403,
+  );
+  assert.equal(
+    (
+      await engagement(rotatedCookie, signedIn.csrfToken, {
+        operation: "drop_all",
+      })
+    ).statusCode,
+    422,
+  );
+  const lead = await engagement(rotatedCookie, signedIn.csrfToken, {
+    operation: "create_lead",
+    displayName: "Riverbank Nursery",
+    sourceKind: "REFERRAL",
+  });
+  assert.equal(lead.statusCode, 201);
+  const engLeadId = lead.json().data.id;
+  const draft = await engagement(rotatedCookie, signedIn.csrfToken, {
+    operation: "create_draft",
+    leadId: engLeadId,
+    destination: "nritax.ai/outreach",
+    payload: "Synthetic outreach from the integration fixture",
+    costMicro: "1200",
+    currency: "INR",
+    policyVersion: "v1",
+    expiresAt: new Date(Date.now() + 2 * 86400000).toISOString(),
+  });
+  assert.equal(draft.statusCode, 201);
+  const engDraftId = draft.json().data.id;
+  // Nothing dispatches without an approval, even for an owner.
+  const early = await engagement(rotatedCookie, signedIn.csrfToken, {
+    operation: "dispatch_draft",
+    draftId: engDraftId,
+  });
+  assert.equal(early.statusCode, 409);
+  assert.equal(early.json().code, "APPROVAL_REQUIRED");
+  const engSnapshot = (await engagement(rotatedCookie)).json().data;
+  assert.equal(engSnapshot.drafts.length, 1);
+  assert.match(engSnapshot.drafts[0].envelopeSha256, /^[0-9a-f]{64}$/);
+
   const ai = (cookie, csrf, payload) =>
     app.inject({
       method: payload ? "POST" : "GET",

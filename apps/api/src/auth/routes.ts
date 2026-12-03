@@ -6,6 +6,7 @@ import { registerAi } from "./ai-routes.js";
 import { registerAiStream } from "./ai-stream-routes.js";
 import { registerEngagement } from "./engagement-routes.js";
 import { registerPrivacy } from "./privacy-routes.js";
+import { registerAnalytics } from "./analytics-routes.js";
 import { registerDiscover } from "./discover-routes.js";
 import { registerStorage } from "./storage-routes.js";
 import { loadS3Settings } from "../storage/sigv4.js";
@@ -62,6 +63,7 @@ export function registerAuth(
   registerAiStream(adapter, store, config?.appOrigin);
   registerEngagement(adapter, store, config?.appOrigin);
   registerPrivacy(adapter, store, config?.appOrigin);
+  registerAnalytics(adapter, store);
   registerStorage(
     adapter,
     store,

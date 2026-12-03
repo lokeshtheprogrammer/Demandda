@@ -1629,6 +1629,38 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     privacyList.some((r) => r.id === deletionId && r.status === "CANCELLED"),
   );
 
+  // S6 commercial analytics: auth, validation, JSON summary and formula-safe CSV.
+  const analyticsUrl = workspaces + "/" + workspaceId + "/analytics";
+  assert.equal(
+    (await app.inject({ method: "GET", url: analyticsUrl })).statusCode,
+    401,
+  );
+  const analyticsBad = await app.inject({
+    method: "GET",
+    url: analyticsUrl + "?currency=usd1",
+    headers: { cookie: rotatedCookie },
+  });
+  assert.equal(analyticsBad.statusCode, 422);
+  const analytics = await app.inject({
+    method: "GET",
+    url: analyticsUrl,
+    headers: { cookie: rotatedCookie },
+  });
+  assert.equal(analytics.statusCode, 200);
+  assert.ok(Array.isArray(analytics.json().data.totals));
+  assert.equal(analytics.json().data.reconciliation.state, "EMPTY");
+  const analyticsCsv = await app.inject({
+    method: "GET",
+    url: analyticsUrl + "/export.csv",
+    headers: { cookie: rotatedCookie },
+  });
+  assert.equal(analyticsCsv.statusCode, 200);
+  assert.match(analyticsCsv.headers["content-type"], /^text\/csv/);
+  assert.match(
+    analyticsCsv.body,
+    /^row_type,currency,source,amount_micro,entry_count\r\n/,
+  );
+
   const ai = (cookie, csrf, payload) =>
     app.inject({
       method: payload ? "POST" : "GET",

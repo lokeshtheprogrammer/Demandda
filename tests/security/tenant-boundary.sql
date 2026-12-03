@@ -1526,4 +1526,30 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT privacy_check;
 
+-- S6 commercial analytics: read-only, member-only, no raw personal fields.
+SAVEPOINT analytics_check;
+RESET ROLE;
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    owner_tok text := 'synthetic-privacy-owner';
+    reviewer_tok text := 'synthetic-privacy-reviewer';
+    ws_a uuid := '20000000-0000-4000-8000-000000000001';
+    ws_b uuid := '20000000-0000-4000-8000-000000000002';
+    res jsonb;
+BEGIN
+    res := public.workspace_analytics('synthetic-forged', ws_a);
+    IF res->>'code' <> 'UNAUTHENTICATED' THEN RAISE EXCEPTION 'Forged session read analytics: %', res; END IF;
+
+    res := public.workspace_analytics(reviewer_tok, ws_b);
+    IF res->>'code' <> 'WORKSPACE_NOT_FOUND' THEN RAISE EXCEPTION 'Cross-tenant analytics read: %', res; END IF;
+
+    res := public.workspace_analytics(owner_tok, ws_a);
+    IF jsonb_typeof(res->'data'->'entries') <> 'array' THEN RAISE EXCEPTION 'Analytics entries missing: %', res; END IF;
+    IF res->'data' ? 'leads' OR res::text LIKE '%display_name%' THEN
+        RAISE EXCEPTION 'Analytics leaked personal fields: %', res;
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT analytics_check;
+
 ROLLBACK;

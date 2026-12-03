@@ -420,6 +420,21 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
+  await page
+    .getByRole("link", { name: "Commercial analytics", exact: true })
+    .click();
+  await expect(page).toHaveTitle("Commercial analytics | Demandda");
+  await expect(
+    page.getByRole("heading", { name: "Commercial analytics", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Download CSV" })).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    360,
+  );
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
 
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);

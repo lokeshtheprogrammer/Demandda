@@ -88,7 +88,7 @@ BEGIN
       nullif(change->>'retentionDays','')::int,coalesce(change->'notifications','{}'::jsonb),coalesce((change->>'dispatchPaused')::boolean,false),statement_timestamp(),1)
     ON CONFLICT (tenant_id) DO UPDATE SET onboarding_step=coalesce((change->>'onboardingStep')::int,tenant_settings.onboarding_step), retention_days=coalesce(nullif(change->>'retentionDays','')::int,tenant_settings.retention_days), notifications_json=coalesce(change->'notifications',tenant_settings.notifications_json), dispatch_paused=coalesce((change->>'dispatchPaused')::boolean,tenant_settings.dispatch_paused), updated_at=statement_timestamp(),row_version=tenant_settings.row_version+1;
   END IF;
-  RETURN jsonb_build_object('data',coalesce((SELECT jsonb_build_object('onboardingStep',onboarding_step,'retentionDays',retention_days,'notifications',notifications_json,'dispatchPaused',dispatch_paused,'version',row_version::text) FROM public.tenant_settings WHERE tenant_id=workspace_id),'{}'::jsonb));
+  RETURN jsonb_build_object('data',coalesce((SELECT jsonb_build_object('onboardingStep',onboarding_step,'retentionDays',retention_days,'notifications',notifications_json,'dispatchPaused',dispatch_paused,'version',row_version::text) FROM public.tenant_settings WHERE tenant_id=workspace_id),'{"onboardingStep":0,"retentionDays":null,"notifications":{},"dispatchPaused":false,"version":"0"}'::jsonb));
 END $$;
 ALTER FUNCTION public.workspace_tenant_settings(text,uuid,jsonb) OWNER TO demandda_workspace_guard;
 REVOKE EXECUTE ON FUNCTION public.workspace_tenant_settings(text,uuid,jsonb) FROM PUBLIC;

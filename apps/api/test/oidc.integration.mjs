@@ -743,11 +743,18 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   assert.ok(archived.rows[0].archived_at);
 
   const settingsUrl = workspaces + "/" + workspaceId + "/settings";
-  assert.equal(
-    (await app.inject({ url: settingsUrl, headers: { cookie: rotatedCookie } }))
-      .statusCode,
-    200,
-  );
+  const initialSettings = await app.inject({
+    url: settingsUrl,
+    headers: { cookie: rotatedCookie },
+  });
+  assert.equal(initialSettings.statusCode, 200);
+  assert.deepEqual(initialSettings.json().data, {
+    onboardingStep: 0,
+    retentionDays: null,
+    notifications: {},
+    dispatchPaused: false,
+    version: "0",
+  });
   const settingsPatch = await app.inject({
     method: "PATCH",
     url: settingsUrl,

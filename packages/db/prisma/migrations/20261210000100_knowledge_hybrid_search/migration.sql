@@ -42,7 +42,7 @@ BEGIN
 
   PERFORM set_config('app.tenant_id', workspace_id::text, true);
   UPDATE public.knowledge_chunk c
-  SET embedding = e.value::text::vector
+  SET embedding = e.value::text::public.vector
   FROM jsonb_array_elements_text(embeddings) WITH ORDINALITY e(value, ordinal)
   WHERE c.tenant_id = workspace_id AND c.document_id = source_document_id
     AND c.ordinal = e.ordinal - 1 AND e.value IS NOT NULL;
@@ -57,7 +57,7 @@ CREATE FUNCTION public.workspace_knowledge_hybrid_search(
   session_digest text,
   workspace_id uuid,
   query_text text,
-  query_embedding vector(384)
+  query_embedding public.vector(384)
 ) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog
 SET TimeZone TO 'UTC' SET app.workspace_user_id = '' SET app.tenant_id = '' AS $$
@@ -110,10 +110,10 @@ BEGIN
 END $$;
 
 ALTER FUNCTION public.workspace_knowledge_set_embeddings(text, uuid, uuid, jsonb) OWNER TO demandda_workspace_guard;
-ALTER FUNCTION public.workspace_knowledge_hybrid_search(text, uuid, text, vector) OWNER TO demandda_workspace_guard;
+ALTER FUNCTION public.workspace_knowledge_hybrid_search(text, uuid, text, public.vector) OWNER TO demandda_workspace_guard;
 REVOKE ALL ON FUNCTION public.workspace_knowledge_set_embeddings(text, uuid, uuid, jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.workspace_knowledge_hybrid_search(text, uuid, text, vector) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.workspace_knowledge_hybrid_search(text, uuid, text, public.vector) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.workspace_knowledge_set_embeddings(text, uuid, uuid, jsonb) TO demandda_identity;
-GRANT EXECUTE ON FUNCTION public.workspace_knowledge_hybrid_search(text, uuid, text, vector) TO demandda_identity;
+GRANT EXECUTE ON FUNCTION public.workspace_knowledge_hybrid_search(text, uuid, text, public.vector) TO demandda_identity;
 
 COMMIT;

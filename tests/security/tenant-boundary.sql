@@ -1492,9 +1492,12 @@ DECLARE
     v_req text;
     res jsonb;
 BEGIN
-    SELECT id::text INTO v_req FROM public.data_request
-    WHERE tenant_id = ws_a AND kind = 'DELETE' AND status = 'SCHEDULED';
-    IF v_req IS NULL THEN RAISE EXCEPTION 'No scheduled deletion to execute'; END IF;
+    res := public.workspace_data_requests(owner_tok, ws_a, 'list', NULL, NULL);
+    SELECT r->>'id' INTO v_req
+    FROM jsonb_array_elements(res->'data'->'requests') AS r
+    WHERE r->>'kind' = 'DELETE' AND r->>'status' = 'SCHEDULED'
+    LIMIT 1;
+    IF v_req IS NULL THEN RAISE EXCEPTION 'No scheduled deletion to execute: %', res; END IF;
 
     res := public.workspace_data_requests(reviewer_tok, ws_a, 'execute_delete',
         jsonb_build_object('requestId', v_req), 'priv-8');

@@ -11,6 +11,10 @@
       "types": "./dist/business-economics.d.ts",
       "import": "./dist/business-economics.js"
     },
+    "./commercial-analytics": {
+      "types": "./dist/commercial-analytics.d.ts",
+      "import": "./dist/commercial-analytics.js"
+    },
     "./economics": {
       "types": "./dist/economics.d.ts",
       "import": "./dist/economics.js"

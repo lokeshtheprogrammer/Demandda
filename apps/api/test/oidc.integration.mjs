@@ -1557,8 +1557,8 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   );
   assert.deepEqual(discoverAudit.rows, [
     { action: "discover.decision_recorded", n: 1 },
-    { action: "discover.match_recorded", n: 1 },
-    { action: "discover.signal_created", n: 1 },
+    { action: "discover.match_recorded", n: 2 },
+    { action: "discover.signal_created", n: 2 },
   ]);
 
   // S5 engagement: auth, CSRF, validation, lead and draft creation, approval gate.

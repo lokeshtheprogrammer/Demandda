@@ -2,9 +2,6 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS vector;
 ALTER TABLE public.knowledge_chunk ADD COLUMN embedding vector(384);
-CREATE INDEX knowledge_chunk_embedding_hnsw_idx
-  ON public.knowledge_chunk USING hnsw (embedding vector_cosine_ops)
-  WITH (m = 16, ef_construction = 64);
 GRANT UPDATE (embedding) ON public.knowledge_chunk TO demandda_workspace_guard;
 
 CREATE FUNCTION public.workspace_knowledge_set_embeddings(

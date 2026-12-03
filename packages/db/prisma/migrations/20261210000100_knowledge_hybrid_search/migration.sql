@@ -4,13 +4,10 @@ CREATE EXTENSION IF NOT EXISTS vector;
 ALTER TABLE public.knowledge_chunk ADD COLUMN embedding vector(384);
 -- Prisma 7.10 cannot describe HNSW indexes. Keep it as a functional index so
 -- Prisma's schema diff does not mistake it for a plain index on `embedding`.
-CREATE FUNCTION public.knowledge_embedding_384(source public.vector)
-RETURNS public.vector(384)
-LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE
-SET search_path TO pg_catalog AS $$
-BEGIN
-  RETURN source::public.vector(384);
-END $$;
+CREATE FUNCTION public.knowledge_embedding_384(public.vector)
+RETURNS public.vector
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path TO pg_catalog AS $$ SELECT $1 $$;
 CREATE INDEX knowledge_chunk_embedding_hnsw_idx
   ON public.knowledge_chunk USING hnsw
   ((public.knowledge_embedding_384(embedding)) public.vector_cosine_ops)

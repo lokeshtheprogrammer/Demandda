@@ -541,7 +541,7 @@ BEGIN
         RAISE EXCEPTION 'INVALID_ENGAGEMENT';
       END IF;
       target_id := (payload->>'draftId')::uuid;
-      SELECT * INTO draft_row FROM public.engagement_draft d WHERE d.id = target_id AND d.tenant_id = workspace_id FOR SHARE;
+      SELECT * INTO draft_row FROM public.engagement_draft d WHERE d.id = target_id AND d.tenant_id = workspace_id;
       IF NOT FOUND THEN
         RAISE EXCEPTION 'DRAFT_NOT_FOUND';
       END IF;
@@ -565,7 +565,7 @@ BEGIN
         RAISE EXCEPTION 'INVALID_ENGAGEMENT';
       END IF;
       target_id := (payload->>'draftId')::uuid;
-      SELECT * INTO draft_row FROM public.engagement_draft d WHERE d.id = target_id AND d.tenant_id = workspace_id FOR SHARE;
+      SELECT * INTO draft_row FROM public.engagement_draft d WHERE d.id = target_id AND d.tenant_id = workspace_id;
       IF NOT FOUND THEN
         RAISE EXCEPTION 'DRAFT_NOT_FOUND';
       END IF;

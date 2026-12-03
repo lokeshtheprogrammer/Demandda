@@ -58,6 +58,7 @@ jobs:
           DEMANDDA_TEST_AUTH_DATABASE_URL: postgresql://demandda_test_auth:disposable-auth-ci-only@127.0.0.1:5432/demandda_test
         run: |
           pnpm --filter @demandda/db exec prisma db execute --file ../../tests/security/oidc-test-role.sql
+          pnpm --filter @demandda/worker build
           pnpm --filter @demandda/api build
           pnpm --filter @demandda/api exec node --test test/oidc.integration.mjs
       - run: pnpm --filter @demandda/db exec prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code

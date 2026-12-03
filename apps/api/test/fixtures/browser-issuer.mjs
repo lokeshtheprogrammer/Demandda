@@ -106,8 +106,12 @@ createServer(async (request, response) => {
     segment({
       iss: issuer,
       sub: "browser-fixture-user",
+      email: "browser-fixture@example.invalid",
+      email_verified: true,
       aud: clientId,
       nonce: grant.nonce,
+      email: "browser-fixture@example.invalid",
+      email_verified: true,
       iat: now,
       exp: now + 60,
     });

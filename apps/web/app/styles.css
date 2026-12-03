@@ -686,3 +686,28 @@ h3 {
     max-width: none;
   }
 }
+
+.assistant-workspace {
+  display: grid;
+  gap: 1rem;
+}
+
+.assistant-live {
+  font-size: 0.9rem;
+  color: var(--muted, #4b5563);
+}
+
+.assistant-error {
+  color: #b42318;
+  font-weight: 600;
+}
+
+.assistant-notice {
+  color: #067647;
+  font-weight: 600;
+}
+
+.assistant-workspace progress {
+  width: 100%;
+  height: 1rem;
+}

@@ -289,6 +289,9 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     360,
   );
+  // Metadata titles are applied after client navigation; wait for it so the
+  // axe check reads the settled document.
+  await expect(page).toHaveTitle("Demand discovery | Demandda");
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
@@ -315,6 +318,78 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await page.getByRole("button", { name: "Revoke" }).first().click();
   await expect(page.getByText(/ADMIN · REVOKED/)).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+  // AI employee: a goal, a run refused before any budget exists, a budget, an
+  // enabled tool, a run that reserves its cost, a refusal over the remaining
+  // budget, and the live status connection.
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
+  await page.getByRole("link", { name: "AI employee" }).click();
+  await expect(
+    page.getByRole("heading", { name: "AI employee" }),
+  ).toBeVisible();
+  await expect(page).toHaveTitle("AI employee | Demandda");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Live updates connected" }),
+  ).toBeVisible();
+  const goal = "Nursery RFQ follow-up " + fixture;
+  await page.getByLabel("Goal title").fill(goal);
+  await page.getByLabel("Objective").fill("Score inbound RFQs weekly");
+  await page.getByRole("button", { name: "Create goal" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Goal created." }),
+  ).toBeVisible();
+  await page.locator("#run-goal").selectOption({ label: goal });
+  await page.locator("#run-cost").fill("400000");
+  await page
+    .getByRole("button", { name: "Queue run and reserve budget" })
+    .click();
+  await expect(
+    page.locator(".assistant-error", {
+      hasText: "Set a monthly budget before running an agent.",
+    }),
+  ).toBeVisible();
+  await page.getByLabel("Monthly limit in micro-units").fill("1000000");
+  await page.getByRole("button", { name: "Save monthly budget" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Monthly budget saved." }),
+  ).toBeVisible();
+  const toolToggle = page
+    .getByRole("region", { name: "Tools" })
+    .getByRole("checkbox", { name: /^knowledge\.search/ });
+  await toolToggle.click();
+  await expect(toolToggle).toBeChecked();
+  await expect(
+    page.getByRole("status").filter({ hasText: "knowledge.search enabled." }),
+  ).toBeVisible();
+  await page
+    .getByRole("region", { name: "Start a bounded run" })
+    .getByRole("checkbox", { name: "knowledge.search", exact: true })
+    .check();
+  await page
+    .getByRole("button", { name: "Queue run and reserve budget" })
+    .click();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Run queued with 400,000 micro-units reserved." }),
+  ).toBeVisible();
+  await expect(page.getByText(/^Queued for /)).toBeVisible();
+  await page.locator("#run-cost").fill("700000");
+  await page
+    .getByRole("button", { name: "Queue run and reserve budget" })
+    .click();
+  await expect(page.locator(".assistant-error")).toContainText(
+    "above the remaining monthly budget",
+  );
+  await expect(page.getByText(/^Refused: over budget for /)).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    360,
+  );
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
+
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
   await page.goto(workspaceUrl);

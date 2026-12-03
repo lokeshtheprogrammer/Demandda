@@ -3,6 +3,7 @@ import { registerCapacityOperations } from "./capacity-ops-routes.js";
 import { registerTwinRecords } from "./twin-record-routes.js";
 import { registerKnowledge } from "./knowledge-routes.js";
 import { registerAi } from "./ai-routes.js";
+import { registerAiStream } from "./ai-stream-routes.js";
 import { registerDiscover } from "./discover-routes.js";
 import { registerStorage } from "./storage-routes.js";
 import { loadS3Settings } from "../storage/sigv4.js";
@@ -56,6 +57,7 @@ export function registerAuth(
   registerKnowledge(adapter, store, config?.appOrigin);
   registerDiscover(adapter, store, config?.appOrigin);
   registerAi(adapter, store, config?.appOrigin);
+  registerAiStream(adapter, store, config?.appOrigin);
   registerStorage(
     adapter,
     store,

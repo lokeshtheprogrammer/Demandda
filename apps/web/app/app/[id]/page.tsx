@@ -75,6 +75,9 @@ export default async function WorkspaceHome({
         <Link href={`/app/${id}/discover`}>Discover demand</Link>
       </p>
       <p>
+        <Link href={`/app/${id}/assistant`}>AI employee</Link>
+      </p>
+      <p>
         <Link href={`/app/${id}/storage`}>View storage</Link>
       </p>
       <p>

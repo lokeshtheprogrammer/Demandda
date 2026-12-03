@@ -1672,6 +1672,38 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     404,
   );
 
+  const stream = (cookie, query = "", extraHeaders = {}) =>
+    app.inject({
+      method: "GET",
+      url: workspaces + "/" + workspaceId + "/ai/stream" + query,
+      headers: { cookie, ...extraHeaders },
+    });
+  assert.equal(
+    (
+      await app.inject({
+        method: "GET",
+        url: workspaces + "/" + workspaceId + "/ai/stream?events=1",
+      })
+    ).statusCode,
+    401,
+  );
+  assert.equal(
+    (
+      await stream(rotatedCookie, "?events=1", {
+        origin: "https://evil.example.invalid",
+      })
+    ).statusCode,
+    403,
+  );
+  assert.equal((await stream(secondCookie, "?events=1")).statusCode, 404);
+  assert.equal((await stream(rotatedCookie, "?events=0")).statusCode, 422);
+  assert.equal((await stream(rotatedCookie, "?events=21")).statusCode, 422);
+  const snapshot = await stream(rotatedCookie, "?events=1");
+  assert.equal(snapshot.statusCode, 200);
+  assert.match(snapshot.headers["content-type"], /^text\/event-stream/);
+  assert.match(snapshot.body, /^event: snapshot\ndata: \{.*"budget":\{/);
+  assert.match(snapshot.body, /event: end\ndata: \{"reason":"bounded"\}/);
+
   const aiAudit = await admin.query(
     "SELECT action, count(*)::int AS n FROM audit_event WHERE tenant_id = $1 AND action LIKE 'ai.%' GROUP BY action ORDER BY action",
     [workspaceId],

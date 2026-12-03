@@ -30,7 +30,7 @@ const successStatus: Record<Operation, number> = {
 };
 
 // Maps every code the guarded workspace_ai function can return to an HTTP status.
-const errors: Record<string, number> = {
+export const errors: Record<string, number> = {
   UNAUTHENTICATED: 401,
   WORKSPACE_NOT_FOUND: 404,
   WORKSPACE_SUSPENDED: 409,
@@ -52,7 +52,7 @@ const errors: Record<string, number> = {
   AI_CONFLICT: 409,
 };
 
-type Result = { code: string } | { data: unknown };
+export type Result = { code: string } | { data: unknown };
 type Reply = { code: (status: number) => { send: (body: unknown) => unknown } };
 
 // Budget and tool snapshot read by the guarded `list` operation.
@@ -149,7 +149,7 @@ export function registerAi(
   });
 }
 
-async function call(
+export async function call(
   store: IdentityStore,
   session: string,
   workspaceId: string,

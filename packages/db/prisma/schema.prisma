@@ -105,6 +105,12 @@ model Tenant {
   capacityReservations CapacityReservation[]
   businessCapabilities BusinessCapability[]
   customerPersonas     CustomerPersona[]
+  demandSignals        DemandSignal[]
+  demandSignalRevisions DemandSignalRevision[]
+  scoringConfigs       ScoringConfig[]
+  opportunityMatches   OpportunityMatch[]
+  feasibilityAssessments FeasibilityAssessment[]
+  opportunityDecisions OpportunityDecision[]
   evidenceRecords      EvidenceRecord[]
   knowledgeBases       KnowledgeBase[]
   knowledgeDocuments   KnowledgeDocument[]
@@ -360,6 +366,7 @@ model BusinessOffering {
   entity            TwinEntity             @relation(fields: [tenantId, entityId, entityKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: NoAction)
   capacityLinks     OfferingCapacityLink[]
   capacityReservations CapacityReservation[]
+  opportunityMatches   OpportunityMatch[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, sku])
@@ -444,6 +451,7 @@ model BusinessCapability {
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
   archivedAt        DateTime? @map("archived_at") @db.Timestamptz
   tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  opportunityMatches OpportunityMatch[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -557,4 +565,114 @@ model KnowledgeChunk {
   @@index([searchVector], map: "knowledge_chunk_search_vector_idx", type: Gin)
   @@index([tenantId, knowledgeBaseId], map: "knowledge_chunk_tenant_id_base_idx")
   @@map("knowledge_chunk")
+}
+
+model DemandSignal {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  sourceKind      String   @map("source_kind") @db.VarChar(32)
+  title           String   @db.VarChar(200)
+  summary         String   @default("") @db.VarChar(2000)
+  observedAt      DateTime @map("observed_at") @db.Timestamptz
+  sourceReference String?  @map("source_reference") @db.VarChar(2048)
+  revision        Int      @default(1)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  revisions       DemandSignalRevision[]
+  matches         OpportunityMatch[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, observedAt], map: "demand_signal_tenant_id_observed_at_idx")
+  @@map("demand_signal")
+}
+
+model DemandSignalRevision {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  demandSignalId  String   @map("demand_signal_id") @db.Uuid
+  revision        Int
+  title           String   @db.VarChar(200)
+  summary         String   @db.VarChar(2000)
+  observedAt      DateTime @map("observed_at") @db.Timestamptz
+  sourceReference String?  @map("source_reference") @db.VarChar(2048)
+  actorId         String   @map("actor_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  signal          DemandSignal @relation(fields: [tenantId, demandSignalId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, demandSignalId, revision])
+  @@map("demand_signal_revision")
+}
+
+model ScoringConfig {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  version        Int
+  evidenceBps    Int      @map("evidence_bps")
+  freshnessBps   Int      @map("freshness_bps")
+  commercialBps  Int      @map("commercial_bps")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, version])
+  @@map("scoring_config")
+}
+
+model OpportunityMatch {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  demandSignalId   String   @map("demand_signal_id") @db.Uuid
+  offeringId       String?  @map("offering_id") @db.Uuid
+  capabilityId     String?  @map("capability_id") @db.Uuid
+  scoringVersion   Int      @map("scoring_version")
+  scoreInputs      Json     @map("score_inputs")
+  fitScore         Int?     @map("fit_score")
+  feasibilityStatus String  @map("feasibility_status") @db.VarChar(16)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  signal           DemandSignal @relation(fields: [tenantId, demandSignalId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  offering         BusinessOffering? @relation(fields: [tenantId, offeringId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  capability       BusinessCapability? @relation(fields: [tenantId, capabilityId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  feasibility      FeasibilityAssessment?
+  decisions        OpportunityDecision[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, demandSignalId, offeringId])
+  @@unique([tenantId, demandSignalId, capabilityId])
+  @@index([tenantId, demandSignalId], map: "opportunity_match_tenant_id_signal_idx")
+  @@map("opportunity_match")
+}
+
+model FeasibilityAssessment {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  opportunityMatchId String   @map("opportunity_match_id") @db.Uuid
+  status             String   @db.VarChar(16)
+  reasons            Json     @default("[]")
+  requirements       Json     @default("[]")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  match              OpportunityMatch @relation(fields: [tenantId, opportunityMatchId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, opportunityMatchId])
+  @@map("feasibility_assessment")
+}
+
+model OpportunityDecision {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  opportunityMatchId String   @map("opportunity_match_id") @db.Uuid
+  action             String   @db.VarChar(8)
+  reason             String   @db.VarChar(500)
+  actorId            String   @map("actor_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  match              OpportunityMatch @relation(fields: [tenantId, opportunityMatchId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, opportunityMatchId], map: "opportunity_decision_tenant_id_match_idx")
+  @@map("opportunity_decision")
 }

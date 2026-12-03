@@ -1,0 +1,902 @@
+"use client";
+import { useRouter } from "next/navigation";
+import {
+  useId,
+  useRef,
+  useState,
+  useEffect,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+
+export type Revision = {
+  revision: number;
+  title: string;
+  summary: string;
+  observedAt: string;
+  sourceReference: string | null;
+  createdAt: string;
+};
+
+export type Decision = {
+  id: string;
+  action: "ACCEPT" | "DEFER" | "REJECT";
+  reason: string;
+  createdAt: string;
+};
+
+export type Target = {
+  id: string;
+  name: string;
+  category: string;
+  description?: string;
+  unitCode?: string;
+  currency?: string;
+  priceMinMicro?: string | null;
+  priceMaxMicro?: string | null;
+  isActive: boolean;
+};
+
+export type Requirement = {
+  key: string;
+  required: boolean;
+  state: string;
+  satisfied: boolean | null;
+};
+
+export type Match = {
+  id: string;
+  targetKind: "OFFERING" | "CAPABILITY";
+  target: Target;
+  fitScore: number | null;
+  scoringVersion: number;
+  feasibility: {
+    status: "FEASIBLE" | "INFEASIBLE" | "UNKNOWN";
+    reasons: string[];
+    requirements: Requirement[];
+  } | null;
+  evidence: {
+    claim: string;
+    sourceKind: string;
+    sourceReference: string | null;
+    observedAt: string;
+  }[];
+  decisions: Decision[];
+  createdAt: string;
+};
+
+export type Signal = {
+  id: string;
+  sourceKind: string;
+  title: string;
+  summary: string;
+  observedAt: string;
+  sourceReference: string | null;
+  revision: number;
+  revisions: Revision[];
+  matches: Match[];
+};
+
+export type Economics = {
+  currency: string;
+  unitCostMicro: string | null;
+  fixedCostMicro: string | null;
+  targetMarginBps: number | null;
+  validFrom: string;
+};
+
+export type DiscoverData = {
+  signals: Signal[];
+  offerings: { id: string; name: string }[];
+  capabilities: { id: string; name: string }[];
+  scoringConfig: {
+    version: number;
+    evidenceBps: number;
+    freshnessBps: number;
+    commercialBps: number;
+  };
+  economics: Economics | null;
+};
+
+type Props = {
+  id: string;
+  csrf: string;
+  canEdit: boolean;
+  canDecide: boolean;
+  data: DiscoverData;
+};
+
+const sourceKinds = [
+  ["CUSTOMER_REQUEST", "Customer request"],
+  ["RFQ", "Request for quote"],
+  ["SEARCH_TREND", "Search trend"],
+  ["MARKET_REPORT", "Market report"],
+  ["REFERRAL", "Referral"],
+  ["OTHER", "Other"],
+] as const;
+
+const decisionLabels = {
+  ACCEPT: "Accept",
+  DEFER: "Defer",
+  REJECT: "Reject",
+} as const;
+
+const tabNames = [
+  "Summary",
+  "Economics",
+  "Feasibility",
+  "Evidence",
+  "Decision",
+  "History",
+];
+
+const errorMessages: Record<string, string> = {
+  INVALID_DISCOVER: "Check the entries and try again.",
+  DISCOVER_WRITE_FORBIDDEN: "Your role cannot make this change.",
+  DEMAND_SIGNAL_NOT_FOUND: "That demand signal was not found.",
+  OPPORTUNITY_TARGET_NOT_FOUND: "That offering or capability was not found.",
+  MATCH_EXISTS:
+    "That signal is already scored against this offering or capability.",
+  MATCH_NOT_FOUND: "That match was not found.",
+  SCORING_CONFIG_STALE: "The scoring settings changed. Refresh and try again.",
+  REVISION_CONFLICT: "The signal changed. Refresh and try again.",
+  WORKSPACE_SUSPENDED: "This workspace is suspended.",
+};
+
+// Money is stored in micro units. A missing value is reported as Unknown,
+// never as zero.
+function money(micro: string | null | undefined, currency: string | undefined) {
+  if (micro === null || micro === undefined || !currency) return "Unknown";
+  const amount = Number(micro) / 1_000_000;
+  return new Intl.NumberFormat("en-IN", { style: "currency", currency }).format(
+    amount,
+  );
+}
+
+function priceRange(target: Target) {
+  if (
+    !target.currency ||
+    (target.priceMinMicro == null && target.priceMaxMicro == null)
+  )
+    return "Unknown";
+  const min = money(target.priceMinMicro, target.currency);
+  const max = money(target.priceMaxMicro, target.currency);
+  if (target.priceMinMicro == null) return `Up to ${max}`;
+  if (target.priceMaxMicro == null) return `From ${min}`;
+  return `${min} to ${max}`;
+}
+
+function day(value: string) {
+  return value.slice(0, 10);
+}
+
+export function DiscoverWorkspace({
+  id,
+  csrf,
+  canEdit,
+  canDecide,
+  data,
+}: Props) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [selected, setSelected] = useState<{
+    signalId: string;
+    matchId: string;
+  } | null>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+
+  const selectedSignal = selected
+    ? (data.signals.find((signal) => signal.id === selected.signalId) ?? null)
+    : null;
+  const selectedMatch =
+    selectedSignal && selected
+      ? (selectedSignal.matches.find(
+          (match) => match.id === selected.matchId,
+        ) ?? null)
+      : null;
+
+  async function send(body: Record<string, unknown>) {
+    if (pending) return false;
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/v1/workspaces/${id}/discover`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const failure = (await response.json().catch(() => ({}))) as {
+          code?: string;
+        };
+        setError(
+          (failure.code && errorMessages[failure.code]) ??
+            "The change could not be saved.",
+        );
+        return false;
+      }
+      router.refresh();
+      return true;
+    } catch {
+      setError("The change could not be saved.");
+      return false;
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function onSignal(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const observedOn = String(fields.get("observedOn") ?? "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(observedOn)) {
+      setError("Choose the date the signal was observed.");
+      return;
+    }
+    const reference = String(fields.get("sourceReference") ?? "").trim();
+    const saved = await send({
+      operation: "create_signal",
+      sourceKind: String(fields.get("sourceKind") ?? ""),
+      title: String(fields.get("title") ?? ""),
+      summary: String(fields.get("summary") ?? ""),
+      observedAt: new Date(`${observedOn}T00:00:00.000Z`).toISOString(),
+      ...(reference ? { sourceReference: reference } : {}),
+    });
+    if (saved) {
+      form.reset();
+      setNotice("Demand signal saved.");
+    }
+  }
+
+  async function onMatch(signal: Signal, event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = String(new FormData(event.currentTarget).get("target") ?? "");
+    const [targetKind, targetId] = value.split(":");
+    if (
+      !targetId ||
+      (targetKind !== "OFFERING" && targetKind !== "CAPABILITY")
+    ) {
+      setError("Choose an offering or capability to score.");
+      return;
+    }
+    if (
+      await send({
+        operation: "create_match",
+        demandSignalId: signal.id,
+        targetKind,
+        targetId,
+      })
+    ) {
+      setNotice("Match scored.");
+    }
+  }
+
+  async function onDecision(match: Match, event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const saved = await send({
+      operation: "record_decision",
+      matchId: match.id,
+      action: String(fields.get("action") ?? ""),
+      reason: String(fields.get("reason") ?? ""),
+    });
+    if (saved) {
+      form.reset();
+      setNotice("Decision recorded.");
+    }
+  }
+
+  function openDetails(
+    signalId: string,
+    matchId: string,
+    trigger: HTMLButtonElement,
+  ) {
+    opener.current = trigger;
+    setSelected({ signalId, matchId });
+  }
+
+  function closeDetails() {
+    setSelected(null);
+    opener.current?.focus();
+  }
+
+  const targets = [
+    ...data.offerings.map((item) => ({
+      value: `OFFERING:${item.id}`,
+      label: item.name,
+    })),
+    ...data.capabilities.map((item) => ({
+      value: `CAPABILITY:${item.id}`,
+      label: item.name,
+    })),
+  ];
+  const economics = data.economics;
+
+  return (
+    <>
+      {canEdit ? (
+        <section
+          aria-labelledby="new-signal-heading"
+          className="discover-panel"
+        >
+          <h2 id="new-signal-heading">Add a demand signal</h2>
+          <form className="discover-form" onSubmit={onSignal}>
+            <label>
+              Signal title
+              <input name="title" required minLength={3} maxLength={200} />
+            </label>
+            <label>
+              <span id="signal-source-label">Source</span>
+              <select
+                aria-labelledby="signal-source-label"
+                name="sourceKind"
+                defaultValue="CUSTOMER_REQUEST"
+              >
+                {sourceKinds.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Observed on
+              <input name="observedOn" type="date" required />
+            </label>
+            <label>
+              Source reference (optional)
+              <input name="sourceReference" maxLength={2048} />
+            </label>
+            <label className="discover-wide">
+              Summary (optional)
+              <textarea name="summary" rows={3} maxLength={2000} />
+            </label>
+            <button type="submit" disabled={pending}>
+              Save signal
+            </button>
+          </form>
+        </section>
+      ) : (
+        <p className="discover-note">
+          Your role can view demand signals but cannot add them.
+        </p>
+      )}
+
+      <div role="status" className="discover-status" aria-live="polite">
+        {notice}
+      </div>
+      {error ? (
+        <p role="alert" className="discover-error">
+          {error}
+        </p>
+      ) : null}
+
+      <section aria-labelledby="signals-heading">
+        <h2 id="signals-heading">Demand signals</h2>
+        {data.signals.length === 0 ? (
+          <p>No demand signals recorded yet.</p>
+        ) : (
+          <div className="discover-signals">
+            {data.signals.map((signal) => (
+              <section
+                key={signal.id}
+                aria-labelledby={`signal-${signal.id}`}
+                className="discover-panel"
+              >
+                <h3 id={`signal-${signal.id}`}>{signal.title}</h3>
+                <p className="discover-meta">
+                  {sourceKinds.find(
+                    ([value]) => value === signal.sourceKind,
+                  )?.[1] ?? signal.sourceKind}{" "}
+                  · observed {day(signal.observedAt)} · revision{" "}
+                  {signal.revision}
+                </p>
+                {signal.summary ? <p>{signal.summary}</p> : null}
+
+                {canEdit && targets.length > 0 ? (
+                  <form
+                    className="discover-match-form"
+                    onSubmit={(event) => onMatch(signal, event)}
+                  >
+                    <label>
+                      <span id={`target-label-${signal.id}`}>
+                        Offering or capability to score
+                      </span>
+                      <select
+                        aria-labelledby={`target-label-${signal.id}`}
+                        name="target"
+                        defaultValue={targets[0].value}
+                      >
+                        {data.offerings.length > 0 ? (
+                          <optgroup label="Offerings">
+                            {data.offerings.map((item) => (
+                              <option
+                                key={item.id}
+                                value={`OFFERING:${item.id}`}
+                              >
+                                {item.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ) : null}
+                        {data.capabilities.length > 0 ? (
+                          <optgroup label="Capabilities">
+                            {data.capabilities.map((item) => (
+                              <option
+                                key={item.id}
+                                value={`CAPABILITY:${item.id}`}
+                              >
+                                {item.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ) : null}
+                      </select>
+                    </label>
+                    <button type="submit" disabled={pending}>
+                      Score match
+                    </button>
+                  </form>
+                ) : null}
+
+                {signal.matches.length === 0 ? (
+                  <p className="discover-meta">
+                    No opportunities scored for this signal yet.
+                  </p>
+                ) : (
+                  <ul className="discover-cards">
+                    {signal.matches.map((match) => (
+                      <li key={match.id}>
+                        <CommercialOpportunity
+                          match={match}
+                          economics={economics}
+                          onOpen={(trigger) =>
+                            openDetails(signal.id, match.id, trigger)
+                          }
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {selectedSignal && selectedMatch ? (
+        <DetailDrawer
+          key={selectedMatch.id}
+          signal={selectedSignal}
+          match={selectedMatch}
+          economics={economics}
+          canDecide={canDecide}
+          pending={pending}
+          onClose={closeDetails}
+          onDecision={(event) => onDecision(selectedMatch, event)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+// The flagship card: fit score, the 2x2 economics grid, and the drawer trigger.
+function CommercialOpportunity({
+  match,
+  economics,
+  onOpen,
+}: {
+  match: Match;
+  economics: Economics | null;
+  onOpen: (trigger: HTMLButtonElement) => void;
+}) {
+  const titleId = useId();
+  const latest = match.decisions[0] ?? null;
+  const fit =
+    match.fitScore !== null
+      ? `${match.fitScore}/100 fit`
+      : match.feasibility?.status === "INFEASIBLE"
+        ? "Not feasible"
+        : "Fit unknown";
+  return (
+    <article aria-labelledby={titleId} className="discover-card">
+      <p className="discover-meta">
+        {match.targetKind === "OFFERING" ? "Offering" : "Capability"}
+      </p>
+      <h4 id={titleId}>{match.target.name}</h4>
+      <p className="discover-fit">
+        <strong>{fit}</strong>
+      </p>
+      <EconomicsGrid target={match.target} economics={economics} />
+      <p className="discover-meta">
+        {latest
+          ? `Latest decision: ${decisionLabels[latest.action]}`
+          : "No decision recorded"}
+      </p>
+      <button
+        type="button"
+        className="discover-open"
+        aria-label={`View details for ${match.target.name}`}
+        onClick={(event) => onOpen(event.currentTarget)}
+      >
+        View details
+      </button>
+    </article>
+  );
+}
+
+function EconomicsGrid({
+  target,
+  economics,
+}: {
+  target: Target;
+  economics: Economics | null;
+}) {
+  const cells = [
+    ["Price range", priceRange(target)],
+    ["Unit cost", money(economics?.unitCostMicro, economics?.currency)],
+    ["Fixed cost", money(economics?.fixedCostMicro, economics?.currency)],
+    [
+      "Target margin",
+      economics?.targetMarginBps == null
+        ? "Unknown"
+        : `${economics.targetMarginBps / 100}%`,
+    ],
+  ] as const;
+  return (
+    <dl className="discover-economics">
+      {cells.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function DetailDrawer({
+  signal,
+  match,
+  economics,
+  canDecide,
+  pending,
+  onClose,
+  onDecision,
+}: {
+  signal: Signal;
+  match: Match;
+  economics: Economics | null;
+  canDecide: boolean;
+  pending: boolean;
+  onClose: () => void;
+  onDecision: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  const [active, setActive] = useState(0);
+  const dialog = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const uid = useId();
+  const titleId = `${uid}-title`;
+
+  useEffect(() => {
+    dialog.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, []);
+
+  // Escape must close the drawer even when focus has moved (for example to a
+  // button that was disabled while a decision was saving).
+  useEffect(() => {
+    function onEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [onClose]);
+
+  function focusTab(index: number) {
+    const next = (index + tabNames.length) % tabNames.length;
+    setActive(next);
+    tabRefs.current[next]?.focus();
+  }
+
+  function onTabKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "ArrowRight") focusTab(active + 1);
+    else if (event.key === "ArrowLeft") focusTab(active - 1);
+    else if (event.key === "Home") focusTab(0);
+    else if (event.key === "End") focusTab(tabNames.length - 1);
+    else return;
+    event.preventDefault();
+  }
+
+  function onDialogKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Tab" || !dialog.current) return;
+    const focusable = Array.from(
+      dialog.current.querySelectorAll<HTMLElement>(
+        "button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex='0']",
+      ),
+    );
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  return (
+    <div className="discover-overlay">
+      <div
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="discover-drawer"
+        onKeyDown={onDialogKey}
+      >
+        <div className="discover-drawer-head">
+          <h2 id={titleId}>{match.target.name}</h2>
+          <button type="button" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        <div
+          role="tablist"
+          aria-label="Opportunity details"
+          className="discover-tabs"
+          onKeyDown={onTabKey}
+        >
+          {tabNames.map((name, index) => (
+            <button
+              key={name}
+              ref={(node) => {
+                tabRefs.current[index] = node;
+              }}
+              id={`${uid}-tab-${index}`}
+              role="tab"
+              type="button"
+              aria-selected={active === index}
+              aria-controls={`${uid}-panel`}
+              tabIndex={active === index ? 0 : -1}
+              onClick={() => setActive(index)}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <div
+          role="tabpanel"
+          id={`${uid}-panel`}
+          aria-labelledby={`${uid}-tab-${active}`}
+          className="discover-panel-body"
+        >
+          {active === 0 ? <SummaryPanel signal={signal} match={match} /> : null}
+          {active === 1 ? (
+            <EconomicsPanel target={match.target} economics={economics} />
+          ) : null}
+          {active === 2 ? <FeasibilityPanel match={match} /> : null}
+          {active === 3 ? (
+            <EvidencePanel signal={signal} match={match} />
+          ) : null}
+          {active === 4 ? (
+            <DecisionPanel
+              match={match}
+              canDecide={canDecide}
+              pending={pending}
+              onDecision={onDecision}
+            />
+          ) : null}
+          {active === 5 ? <HistoryPanel signal={signal} match={match} /> : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SummaryPanel({ signal, match }: { signal: Signal; match: Match }) {
+  return (
+    <>
+      <h3>Demand signal</h3>
+      <dl className="discover-facts">
+        <div>
+          <dt>Source</dt>
+          <dd>{signal.sourceKind.replace(/_/g, " ").toLowerCase()}</dd>
+        </div>
+        <div>
+          <dt>Observed</dt>
+          <dd>{day(signal.observedAt)}</dd>
+        </div>
+        <div>
+          <dt>Fit</dt>
+          <dd>
+            {match.fitScore !== null ? `${match.fitScore}/100` : "Not scored"}
+          </dd>
+        </div>
+      </dl>
+      <p>{signal.summary || "No summary recorded."}</p>
+      <p className="discover-meta">
+        The fit combines evidence coverage for the offering or capability, how
+        recent the signal is, and how many of its words appear in the offering
+        description. Scoring settings version {match.scoringVersion}.
+      </p>
+    </>
+  );
+}
+
+function EconomicsPanel({
+  target,
+  economics,
+}: {
+  target: Target;
+  economics: Economics | null;
+}) {
+  return (
+    <>
+      <h3>Economics</h3>
+      <EconomicsGrid target={target} economics={economics} />
+      <p className="discover-meta">
+        Unknown means no value is recorded. It is never treated as zero.
+        {economics ? ` Figures are in ${economics.currency}.` : ""}
+      </p>
+    </>
+  );
+}
+
+function FeasibilityPanel({ match }: { match: Match }) {
+  const feasibility = match.feasibility;
+  if (!feasibility) return <p>No feasibility assessment is recorded.</p>;
+  return (
+    <>
+      <h3>Feasibility: {feasibility.status.toLowerCase()}</h3>
+      {feasibility.reasons.length === 0 ? (
+        <p>No blocking reasons.</p>
+      ) : (
+        <ul>
+          {feasibility.reasons.map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+      )}
+      <ul className="discover-list">
+        {feasibility.requirements.map((item) => (
+          <li key={item.key}>
+            {item.key}: {item.required ? "required" : "optional"},{" "}
+            {item.state.toLowerCase()},{" "}
+            {item.satisfied === null
+              ? "unknown"
+              : item.satisfied
+                ? "satisfied"
+                : "not satisfied"}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function EvidencePanel({ signal, match }: { signal: Signal; match: Match }) {
+  return (
+    <>
+      <h3>Signal source</h3>
+      <p>
+        {signal.sourceKind.replace(/_/g, " ").toLowerCase()} ·{" "}
+        {signal.sourceReference ?? "No source reference recorded"}
+      </p>
+      <h3>Evidence for {match.target.name}</h3>
+      {match.evidence.length === 0 ? (
+        <p>No evidence records are linked yet.</p>
+      ) : (
+        <ul className="discover-list">
+          {match.evidence.map((item, index) => (
+            <li key={`${item.claim}-${index}`}>
+              {item.claim} · {item.sourceKind.toLowerCase()}
+              {item.sourceReference ? ` · ${item.sourceReference}` : ""} ·{" "}
+              {day(item.observedAt)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function DecisionPanel({
+  match,
+  canDecide,
+  pending,
+  onDecision,
+}: {
+  match: Match;
+  canDecide: boolean;
+  pending: boolean;
+  onDecision: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  return (
+    <>
+      <h3>Decision</h3>
+      {canDecide ? (
+        <form className="discover-form" onSubmit={onDecision}>
+          <fieldset>
+            <legend>Decision</legend>
+            {(
+              Object.keys(decisionLabels) as (keyof typeof decisionLabels)[]
+            ).map((action) => (
+              <label key={action} className="discover-radio">
+                <input
+                  type="radio"
+                  name="action"
+                  value={action}
+                  defaultChecked={action === "DEFER"}
+                />
+                {decisionLabels[action]}
+              </label>
+            ))}
+          </fieldset>
+          <label>
+            Reason (5 to 500 characters)
+            <textarea
+              name="reason"
+              required
+              minLength={5}
+              maxLength={500}
+              rows={3}
+            />
+          </label>
+          <button type="submit" disabled={pending}>
+            Record decision
+          </button>
+        </form>
+      ) : (
+        <p>Only owners, admins and reviewers can record decisions.</p>
+      )}
+      <h3>Recorded decisions</h3>
+      {match.decisions.length === 0 ? (
+        <p>No decisions recorded yet.</p>
+      ) : (
+        <ul className="discover-list">
+          {match.decisions.map((decision) => (
+            <li key={decision.id}>
+              {decisionLabels[decision.action]} on {day(decision.createdAt)}:{" "}
+              {decision.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function HistoryPanel({ signal, match }: { signal: Signal; match: Match }) {
+  return (
+    <>
+      <h3>Signal revisions</h3>
+      <ol className="discover-list">
+        {signal.revisions.map((revision) => (
+          <li key={revision.revision}>
+            Revision {revision.revision}: {revision.title}, observed{" "}
+            {day(revision.observedAt)}, recorded {day(revision.createdAt)}
+          </li>
+        ))}
+      </ol>
+      <h3>Decisions</h3>
+      {match.decisions.length === 0 ? (
+        <p>No decisions recorded yet.</p>
+      ) : (
+        <ol className="discover-list">
+          {match.decisions.map((decision) => (
+            <li key={decision.id}>
+              {day(decision.createdAt)}: {decisionLabels[decision.action]}
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+}

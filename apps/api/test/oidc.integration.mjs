@@ -1396,6 +1396,108 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     { action: "knowledge.document_added", n: 1 },
   ]);
 
+  const discover = (cookie, csrf, payload) =>
+    app.inject({
+      method: payload ? "POST" : "GET",
+      url: workspaces + "/" + workspaceId + "/discover",
+      headers: payload ? { cookie, origin, "x-csrf-token": csrf } : { cookie },
+      payload,
+    });
+  assert.equal(
+    (
+      await app.inject({
+        method: "GET",
+        url: workspaces + "/" + workspaceId + "/discover",
+      })
+    ).statusCode,
+    401,
+  );
+  assert.deepEqual((await discover(rotatedCookie)).json().data.signals, []);
+  const signalInput = {
+    operation: "create_signal",
+    sourceKind: "RFQ",
+    title: "Hotel lobby planter tender",
+    summary: "Hotels need ceramic planters for lobby refresh",
+    observedAt: new Date().toISOString(),
+  };
+  assert.equal(
+    (await discover(rotatedCookie, "forged-token", signalInput)).statusCode,
+    403,
+  );
+  const signalCreate = await discover(
+    rotatedCookie,
+    signedIn.csrfToken,
+    signalInput,
+  );
+  assert.equal(signalCreate.statusCode, 201, signalCreate.payload);
+  const demandSignalId = signalCreate.json().data.id;
+  const lobbyOffering = await offering(rotatedCookie, {
+    ...newOffering,
+    sku: `lobby-${runSuffix}`,
+    name: "Ceramic lobby planter",
+    description: "Ceramic planters for hotel lobbies",
+    priceMin: "249",
+    priceMax: "250",
+  });
+  assert.equal(lobbyOffering.statusCode, 201, lobbyOffering.payload);
+  const scoreInput = {
+    operation: "create_match",
+    demandSignalId,
+    targetKind: "OFFERING",
+    targetId: lobbyOffering.json().data.id,
+  };
+  assert.equal(
+    (await discover(rotatedCookie, "forged-token", scoreInput)).statusCode,
+    403,
+  );
+  const scored = await discover(rotatedCookie, signedIn.csrfToken, scoreInput);
+  assert.equal(scored.statusCode, 201, scored.payload);
+  const match = scored.json().data;
+  assert.equal(match.feasibilityStatus, "FEASIBLE");
+  assert.ok(
+    Number.isInteger(match.fitScore) &&
+      match.fitScore >= 0 &&
+      match.fitScore <= 100,
+  );
+  assert.equal(
+    (await discover(rotatedCookie, signedIn.csrfToken, scoreInput)).statusCode,
+    409,
+  );
+  const discoverState = (await discover(rotatedCookie)).json().data;
+  assert.equal(discoverState.signals.length, 1);
+  assert.equal(discoverState.signals[0].matches[0].fitScore, match.fitScore);
+  assert.equal(
+    discoverState.signals[0].matches[0].feasibility.status,
+    "FEASIBLE",
+  );
+  assert.equal(
+    discoverState.signals[0].matches[0].target.name,
+    "Ceramic lobby planter",
+  );
+  const decision = await discover(rotatedCookie, signedIn.csrfToken, {
+    operation: "record_decision",
+    matchId: match.id,
+    action: "DEFER",
+    reason: "Waiting for the tender date",
+  });
+  assert.equal(decision.statusCode, 201, decision.payload);
+  // The second member was revoked above, so the workspace is invisible to it.
+  assert.equal((await discover(secondCookie)).statusCode, 404);
+  assert.equal(
+    (await discover(secondCookie, secondSession.csrfToken, signalInput))
+      .statusCode,
+    404,
+  );
+  const discoverAudit = await admin.query(
+    "SELECT action, count(*)::int AS n FROM audit_event WHERE tenant_id = $1 AND action LIKE 'discover.%' GROUP BY action ORDER BY action",
+    [workspaceId],
+  );
+  assert.deepEqual(discoverAudit.rows, [
+    { action: "discover.decision_recorded", n: 1 },
+    { action: "discover.match_recorded", n: 1 },
+    { action: "discover.signal_created", n: 1 },
+  ]);
+
   await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [
     workspaceId,
   ]);

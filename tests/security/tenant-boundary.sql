@@ -712,4 +712,194 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT storage_check;
 
+SAVEPOINT discover_check;
+RESET ROLE;
+INSERT INTO identity_session (token_hash, user_id, expires_at)
+VALUES ('synthetic-discover-session', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    offering_id text;
+    signal_id text;
+    match_id text;
+    tenant_a text := '20000000-0000-4000-8000-000000000001';
+    tenant_b text := '20000000-0000-4000-8000-000000000002';
+    session_token text := 'synthetic-discover-session';
+BEGIN
+    res := public.workspace_offerings(session_token, tenant_a::uuid,
+        '{"sku":"discover-planter","name":"Discover planter","description":"Ceramic planters for hotel lobbies","category":"Plants","unitCode":"plant","currency":"INR","priceMinMicro":"249000000","priceMaxMicro":"250100000","minOrder":"10"}'::jsonb, 'disc-req-0');
+    offering_id := res->'data'->>'id';
+    IF offering_id IS NULL THEN RAISE EXCEPTION 'Offering fixture failed: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'create_signal',
+        '{"sourceKind":"RFQ","title":"Hotel planter tender","summary":"Hotels need ceramic planters for lobbies","observedAt":"2026-12-01T00:00:00Z"}'::jsonb, 'disc-req-1');
+    signal_id := res->'data'->>'id';
+    IF signal_id IS NULL OR (res->'data'->>'revision')::int <> 1 THEN RAISE EXCEPTION 'Signal create failed: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'create_signal',
+        '{"sourceKind":"ALIEN","title":"Bad source","observedAt":"2026-12-01T00:00:00Z"}'::jsonb, 'disc-req-2');
+    IF res->>'code' <> 'INVALID_DISCOVER' THEN RAISE EXCEPTION 'Unknown source kind accepted: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'revise_signal',
+        jsonb_build_object('demandSignalId', signal_id, 'expectedRevision', 1, 'title', 'Hotel planter tender 2026',
+          'summary', 'Lobby refresh with ceramic planters', 'observedAt', '2026-12-01T00:00:00Z'), 'disc-req-3');
+    IF (res->'data'->>'revision')::int <> 2 THEN RAISE EXCEPTION 'Revision not appended: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'revise_signal',
+        jsonb_build_object('demandSignalId', signal_id, 'expectedRevision', 1, 'title', 'Stale edit',
+          'summary', '', 'observedAt', '2026-12-01T00:00:00Z'), 'disc-req-4');
+    IF res->>'code' <> 'REVISION_CONFLICT' THEN RAISE EXCEPTION 'Stale revision accepted: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'context',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id));
+    IF (res->'data'->'scoring'->>'version')::int <> 0 THEN RAISE EXCEPTION 'Default scoring not used: %', res; END IF;
+
+    -- Score bounds and the score-exists-only-when-feasible rule.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_match',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id,
+          'scoringVersion', 0, 'fitScore', 150, 'feasibilityStatus', 'FEASIBLE', 'reasons', '[]'::jsonb,
+          'requirements', '[]'::jsonb, 'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb), 'disc-req-5');
+    IF res->>'code' <> 'INVALID_DISCOVER' THEN RAISE EXCEPTION 'Score above 100 accepted: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_match',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id,
+          'scoringVersion', 0, 'fitScore', 50, 'feasibilityStatus', 'INFEASIBLE', 'reasons', '["offering.active: blocked"]'::jsonb,
+          'requirements', '[]'::jsonb, 'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb), 'disc-req-6');
+    IF res->>'code' <> 'INVALID_DISCOVER' THEN RAISE EXCEPTION 'Score accepted for an infeasible match: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_match',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id,
+          'scoringVersion', 0, 'fitScore', NULL, 'feasibilityStatus', 'FEASIBLE', 'reasons', '[]'::jsonb,
+          'requirements', '[]'::jsonb, 'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb), 'disc-req-7');
+    IF res->>'code' <> 'INVALID_DISCOVER' THEN RAISE EXCEPTION 'Feasible match without a score accepted: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_match',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id,
+          'scoringVersion', 0, 'fitScore', 50.5, 'feasibilityStatus', 'FEASIBLE', 'reasons', '[]'::jsonb,
+          'requirements', '[]'::jsonb, 'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb), 'disc-req-8');
+    IF res->>'code' <> 'INVALID_DISCOVER' THEN RAISE EXCEPTION 'Fractional score accepted: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_match',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id,
+          'scoringVersion', 0, 'fitScore', 60, 'feasibilityStatus', 'FEASIBLE', 'reasons', '[]'::jsonb,
+          'requirements', '[]'::jsonb, 'inputs', '{"evidenceCoverage":2,"freshness":1,"commercialFit":0.5}'::jsonb), 'disc-req-9');
+    IF res->>'code' <> 'INVALID_DISCOVER' THEN RAISE EXCEPTION 'Input outside zero to one accepted: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_match',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id,
+          'scoringVersion', 0, 'fitScore', 72, 'feasibilityStatus', 'FEASIBLE', 'reasons', '[]'::jsonb,
+          'requirements', '[{"key":"offering.active","required":true,"state":"VERIFIED","satisfied":true}]'::jsonb,
+          'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb), 'disc-req-10');
+    match_id := res->'data'->>'id';
+    IF match_id IS NULL OR (res->'data'->>'fitScore')::int <> 72 THEN RAISE EXCEPTION 'Valid match rejected: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'context',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id));
+    IF res->>'code' <> 'MATCH_EXISTS' THEN RAISE EXCEPTION 'Duplicate match context accepted: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_match',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id,
+          'scoringVersion', 0, 'fitScore', 72, 'feasibilityStatus', 'FEASIBLE', 'reasons', '[]'::jsonb,
+          'requirements', '[]'::jsonb, 'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb), 'disc-req-11');
+    IF res->>'code' <> 'DISCOVER_EXISTS' THEN RAISE EXCEPTION 'Duplicate match stored: %', res; END IF;
+
+    -- Decisions: reason and action are checked, and tenant B cannot decide on tenant A matches.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_decision',
+        jsonb_build_object('matchId', match_id, 'action', 'MAYBE', 'reason', 'Not an action'), 'disc-req-12');
+    IF res->>'code' <> 'INVALID_DISCOVER' THEN RAISE EXCEPTION 'Unknown decision action accepted: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_decision',
+        jsonb_build_object('matchId', match_id, 'action', 'REJECT', 'reason', 'Lobby scale is too small'), 'disc-req-13');
+    IF res->'data'->>'action' <> 'REJECT' THEN RAISE EXCEPTION 'Decision not recorded: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_b::uuid, 'record_decision',
+        jsonb_build_object('matchId', match_id, 'action', 'ACCEPT', 'reason', 'Cross tenant attempt'), 'disc-req-14');
+    IF res->>'code' IS DISTINCT FROM 'MATCH_NOT_FOUND' THEN RAISE EXCEPTION 'Tenant B decided on tenant A match: %', res; END IF;
+
+    -- Cross-tenant invisibility of signals, matches and context.
+    res := public.workspace_discover(session_token, tenant_b::uuid, 'list');
+    IF jsonb_array_length(res->'data'->'signals') <> 0 THEN RAISE EXCEPTION 'Tenant B listed tenant A signals: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_b::uuid, 'context',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id));
+    IF res->>'code' IS DISTINCT FROM 'DEMAND_SIGNAL_NOT_FOUND' THEN RAISE EXCEPTION 'Tenant B read tenant A signal context: %', res; END IF;
+
+    -- Versioned scoring configuration.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'set_scoring_config',
+        '{"evidenceBps":5000,"freshnessBps":3000,"commercialBps":2000}'::jsonb, 'disc-req-15');
+    IF (res->'data'->>'version')::int <> 1 THEN RAISE EXCEPTION 'Scoring config not versioned: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'set_scoring_config',
+        '{"evidenceBps":5000,"freshnessBps":3000,"commercialBps":3000}'::jsonb, 'disc-req-16');
+    IF res->>'code' <> 'INVALID_DISCOVER' THEN RAISE EXCEPTION 'Weights not summing to 10000 accepted: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_match',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id,
+          'scoringVersion', 0, 'fitScore', 70, 'feasibilityStatus', 'FEASIBLE', 'reasons', '[]'::jsonb,
+          'requirements', '[]'::jsonb, 'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb), 'disc-req-17');
+    IF res->>'code' <> 'SCORING_CONFIG_STALE' THEN RAISE EXCEPTION 'Stale scoring version accepted: %', res; END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+DECLARE
+    tenant_a text := '20000000-0000-4000-8000-000000000001';
+    tenant_b text := '20000000-0000-4000-8000-000000000002';
+BEGIN
+    IF (SELECT count(*) FROM demand_signal_revision WHERE tenant_id = tenant_a::uuid) <> 2 THEN
+        RAISE EXCEPTION 'Expected two revision rows for the signal';
+    END IF;
+    IF (SELECT count(*) FROM opportunity_decision WHERE tenant_id = tenant_a::uuid) <> 1 THEN
+        RAISE EXCEPTION 'Expected one decision row';
+    END IF;
+
+    -- Append-only: the table owner cannot rewrite or remove history either.
+    BEGIN
+        UPDATE demand_signal_revision SET title = 'Rewritten' WHERE tenant_id = tenant_a::uuid;
+        RAISE EXCEPTION 'Revision history accepted an UPDATE';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        DELETE FROM demand_signal_revision WHERE tenant_id = tenant_a::uuid;
+        RAISE EXCEPTION 'Revision history accepted a DELETE';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        UPDATE opportunity_decision SET reason = 'Rewritten reason' WHERE tenant_id = tenant_a::uuid;
+        RAISE EXCEPTION 'Decision history accepted an UPDATE';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        DELETE FROM opportunity_decision WHERE tenant_id = tenant_a::uuid;
+        RAISE EXCEPTION 'Decision history accepted a DELETE';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+
+    -- Score bounds hold at the table level too, not only in the function.
+    INSERT INTO demand_signal (tenant_id, source_kind, title, observed_at)
+    VALUES (tenant_a::uuid, 'OTHER', 'Bound probe', now());
+    BEGIN
+        INSERT INTO opportunity_match (tenant_id, demand_signal_id, offering_id, scoring_version, score_inputs, fit_score, feasibility_status)
+        SELECT tenant_a::uuid, s.id, (SELECT m.offering_id FROM opportunity_match m WHERE m.tenant_id = tenant_a::uuid LIMIT 1),
+               0, '{}'::jsonb, 101, 'FEASIBLE'
+        FROM demand_signal s WHERE s.tenant_id = tenant_a::uuid AND s.title = 'Bound probe';
+        RAISE EXCEPTION 'Table accepted a fit score above 100';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+
+    IF (SELECT count(*) FROM audit_event WHERE tenant_id = tenant_a::uuid AND action = 'discover.signal_created') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = tenant_a::uuid AND action = 'discover.signal_revised') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = tenant_a::uuid AND action = 'discover.match_recorded') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = tenant_a::uuid AND action = 'discover.decision_recorded') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = tenant_a::uuid AND action = 'discover.scoring_config_set') <> 1 THEN
+        RAISE EXCEPTION 'Unexpected discover audit trail';
+    END IF;
+    IF EXISTS (SELECT 1 FROM audit_event WHERE tenant_id = tenant_b::uuid AND action LIKE 'discover.%') THEN
+        RAISE EXCEPTION 'Discover audit leaked into tenant B';
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT discover_check;
+
 ROLLBACK;

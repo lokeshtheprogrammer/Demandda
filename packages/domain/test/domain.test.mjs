@@ -152,3 +152,47 @@ test("approval SHA envelope detects every protected change", () => {
   assert.equal(mayTransitionDraft("APPROVED", "DISPATCHED"), true);
   assert.equal(mayTransitionDraft("DISPATCHED", "DRAFT"), false);
 });
+
+test("opportunity weights are tenant-configurable and validated", () => {
+  const inputs = {
+    evidenceCoverage: 1,
+    freshness: 0.5,
+    commercialFit: 0,
+    feasibility: "FEASIBLE",
+  };
+  assert.equal(scoreOpportunity(inputs), 55);
+  assert.equal(
+    scoreOpportunity({
+      ...inputs,
+      weights: { evidence: 10000, freshness: 0, commercial: 0 },
+    }),
+    100,
+  );
+  assert.equal(
+    scoreOpportunity({
+      ...inputs,
+      weights: { evidence: 0, freshness: 10000, commercial: 0 },
+    }),
+    50,
+  );
+  assert.throws(() =>
+    scoreOpportunity({
+      ...inputs,
+      weights: { evidence: 5000, freshness: 5000, commercial: 1 },
+    }),
+  );
+  assert.throws(() =>
+    scoreOpportunity({
+      ...inputs,
+      weights: { evidence: -1, freshness: 10001, commercial: 0 },
+    }),
+  );
+  assert.equal(
+    scoreOpportunity({
+      ...inputs,
+      feasibility: "INFEASIBLE",
+      weights: { evidence: 10000, freshness: 0, commercial: 0 },
+    }),
+    null,
+  );
+});

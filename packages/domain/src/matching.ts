@@ -28,11 +28,24 @@ export function evaluateFeasibility(
     : { status: "FEASIBLE", reasons: [] };
 }
 
+export type OpportunityWeights = {
+  evidence: number;
+  freshness: number;
+  commercial: number;
+};
+/** Basis points; non-negative integers that sum to 10000. */
+export const defaultOpportunityWeights: OpportunityWeights = {
+  evidence: 4500,
+  freshness: 2000,
+  commercial: 3500,
+};
+
 export type OpportunityScoreInput = {
   evidenceCoverage: number;
   freshness: number;
   commercialFit: number;
   feasibility: Feasibility;
+  weights?: OpportunityWeights;
 };
 export function scoreOpportunity(input: OpportunityScoreInput): number | null {
   if (input.feasibility !== "FEASIBLE") return null;
@@ -44,10 +57,24 @@ export function scoreOpportunity(input: OpportunityScoreInput): number | null {
     if (!Number.isFinite(value) || value < 0 || value > 1)
       throw new RangeError("Score inputs must be between zero and one");
   }
+  if (!input.weights)
+    return Math.round(
+      (input.evidenceCoverage * 0.45 +
+        input.freshness * 0.2 +
+        input.commercialFit * 0.35) *
+        100,
+    );
+  const { evidence, freshness, commercial } = input.weights;
+  for (const value of [evidence, freshness, commercial]) {
+    if (!Number.isInteger(value) || value < 0)
+      throw new RangeError("Weights must be non-negative integer basis points");
+  }
+  if (evidence + freshness + commercial !== 10000)
+    throw new RangeError("Weights must sum to 10000 basis points");
   return Math.round(
-    (input.evidenceCoverage * 0.45 +
-      input.freshness * 0.2 +
-      input.commercialFit * 0.35) *
+    (input.evidenceCoverage * evidence +
+      input.freshness * freshness +
+      input.commercialFit * commercial) /
       100,
   );
 }

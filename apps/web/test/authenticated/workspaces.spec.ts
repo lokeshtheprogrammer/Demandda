@@ -232,6 +232,66 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   );
   await expect(page.getByText("No files yet.")).toBeVisible();
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
+  // Demand discovery: a new active offering is scored against a new signal,
+  // then a decision is recorded in the detail drawer.
+  const lobby = "Ceramic lobby planter";
+  await page.getByRole("link", { name: "View offerings" }).click();
+  await page.getByLabel("SKU").fill("lobby-" + fixture);
+  await page.getByLabel("Offering name").fill(lobby);
+  await page.getByLabel("Category").fill("Plants");
+  await page.getByLabel("Unit code").fill("plant");
+  await page.getByLabel("Currency code").fill("INR");
+  await page.getByLabel("Minimum unit price").fill("249");
+  await page.getByLabel("Maximum unit price").fill("250");
+  await page.getByRole("button", { name: "Add offering" }).click();
+  await expect(page.getByRole("heading", { name: lobby })).toBeVisible();
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
+  await page.getByRole("link", { name: "Discover demand" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Demand discovery" }),
+  ).toBeVisible();
+  const signalTitle = "Hotel lobby planter tender " + fixture;
+  await page.getByLabel("Signal title").fill(signalTitle);
+  await page.getByLabel("Source", { exact: true }).selectOption("RFQ");
+  await page
+    .getByLabel("Observed on")
+    .fill(new Date().toISOString().slice(0, 10));
+  await page
+    .getByLabel("Summary (optional)")
+    .fill("Hotels need ceramic planters for lobby refresh");
+  await page.getByRole("button", { name: "Save signal" }).click();
+  await expect(page.getByRole("status")).toHaveText("Demand signal saved.");
+  await page
+    .getByLabel("Offering or capability to score")
+    .selectOption({ label: lobby });
+  await page.getByRole("button", { name: "Score match" }).click();
+  await expect(page.getByRole("status")).toHaveText("Match scored.");
+  const card = page.getByRole("article").filter({ hasText: lobby }).first();
+  await expect(card.getByText(/\d+\/100 fit/)).toBeVisible();
+  await expect(card.getByText("Unknown").first()).toBeVisible();
+  await card.getByRole("button", { name: "View details for " + lobby }).click();
+  const drawer = page.getByRole("dialog", { name: lobby });
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("tab", { name: "Summary" }).click();
+  await page.keyboard.press("ArrowRight");
+  await expect(drawer.getByRole("tab", { name: "Economics" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await drawer.getByRole("tab", { name: "Decision" }).click();
+  await drawer.getByRole("radio", { name: "Reject" }).check();
+  await drawer.getByLabel(/^Reason/).fill("Lobby scale does not match");
+  await drawer.getByRole("button", { name: "Record decision" }).click();
+  await expect(drawer.getByText("Lobby scale does not match")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await page.setViewportSize({ width: 360, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    360,
+  );
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page.getByRole("link", { name: "Continue setup" }).click();
   await expect(page.getByText("0 of 5 steps complete.")).toBeVisible();
   await page.getByRole("button", { name: "Confirm step 1" }).click();

@@ -38,6 +38,7 @@ jobs:
       - run: pnpm db:validate
       - run: pnpm db:generate
       - run: pnpm db:migrate:deploy
+      - run: pnpm --filter @demandda/domain build
       - run: pnpm test:security
       - name: Verify OIDC and restricted sessions
         env:

@@ -127,3 +127,16 @@ Hosted CI passed at `295d3eb` (run `47062256367`), after a CI fix that builds `@
 | `packages/domain` via `apps/api`                 | Economics route rejects domain-invalid versions (currency, negative money, margin range, window order) before SQL runs.                                              |
 
 Known gap: the settings endpoint can still write `onboarding_step`; the wizard ignores any value the data does not support, but the stored value itself is not yet restricted.
+
+## S2 storage verification
+
+Hosted CI passed at `d5f5e8b` (run `47066538818`): format, lint, database validation and generation, migration deploy, security SQL, the OIDC integration suite, the Prisma drift check, typecheck, unit tests, build, public E2E, the authenticated browser journey, and the Compose smoke test.
+
+| Evidence                                         | Coverage                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/security/tenant-boundary.sql`             | Disallowed content type, oversize and unknown kind rejection; hash mismatch quarantine; READY transition; double-complete conflict; READY-only and hash-matched document linking; delete refused while linked; cross-tenant list and delete isolation; storage audit counts; settings `onboardingStep` rejection. |
+| `apps/api/test/storage-sigv4.test.mjs`           | SigV4 signing key and presigned GET match the AWS documented vectors; PUT differs; path-style encoding; secret never in URL; expiry and key validation; environment loading.                                                                                                                                      |
+| `apps/api/test/oidc.integration.mjs`             | Settings `onboardingStep` write 403; storage list 200; cross-origin write 403; write without S3 503 `STORAGE_NOT_CONFIGURED`; wizard advances from stored step 0 to 1.                                                                                                                                            |
+| `apps/web/test/authenticated/workspaces.spec.ts` | Storage page reachable from the workspace; upload is refused with `STORAGE_NOT_CONFIGURED` and no file is listed.                                                                                                                                                                                                 |
+
+Not verified: a live S3 or MinIO round trip (CI has no object-store service), browser PUT CORS against a real bucket, and enforcement of the byte size at PUT time (oversize objects are quarantined at verification, not rejected at upload).

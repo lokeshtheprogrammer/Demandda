@@ -1114,4 +1114,283 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT ai_check;
 
+-- S5 safe engagement: lead pipeline, consent gating, drafts, approval, dispatch,
+-- kill switch, connector verification, SKIP LOCKED outbox claims, UNKNOWN_OUTCOME
+-- reconciliation, cross-tenant isolation and the audit trail.
+SAVEPOINT engagement_check;
+RESET ROLE;
+INSERT INTO user_account (id, oidc_issuer, oidc_subject)
+VALUES ('10000000-0000-4000-8000-000000000002', 'https://identity.example.invalid', 'synthetic-reviewer');
+INSERT INTO tenant_member (id, tenant_id, user_id, role, status)
+VALUES ('30000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000002', 'REVIEWER', 'ACTIVE');
+INSERT INTO identity_session (token_hash, user_id, expires_at) VALUES
+('synthetic-engagement-owner', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour'),
+('synthetic-engagement-reviewer', '10000000-0000-4000-8000-000000000002', now() + interval '1 hour');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    owner_tok text := 'synthetic-engagement-owner';
+    reviewer_tok text := 'synthetic-engagement-reviewer';
+    ws_a uuid := '20000000-0000-4000-8000-000000000001';
+    ws_b uuid := '20000000-0000-4000-8000-000000000002';
+    expiry text := (now() + interval '2 days')::text;
+    res jsonb;
+    v_lead text;
+    v_draft text;
+    v_edit text;
+    v_nolead text;
+    v_pending text;
+BEGIN
+    res := public.workspace_engagement('synthetic-forged', ws_a, 'list', NULL, NULL);
+    IF res->>'code' <> 'UNAUTHENTICATED' THEN RAISE EXCEPTION 'Forged session accepted: %', res; END IF;
+
+    res := public.workspace_engagement(owner_tok, ws_a, 'create_lead',
+        '{"displayName":"x","sourceKind":"REFERRAL"}'::jsonb, 'eng-req-1');
+    IF res->>'code' <> 'INVALID_ENGAGEMENT' THEN RAISE EXCEPTION 'Short lead name accepted: %', res; END IF;
+
+    res := public.workspace_engagement(owner_tok, ws_a, 'create_lead',
+        '{"displayName":"Riverbank Nursery","sourceKind":"REFERRAL","attribution":"Partner portal"}'::jsonb, 'eng-req-2');
+    v_lead := res->'data'->>'id';
+    IF v_lead IS NULL OR res->'data'->>'stage' <> 'NEW' THEN RAISE EXCEPTION 'Lead not created: %', res; END IF;
+
+    -- Lead pipeline: stages move in order and carry a revision.
+    res := public.workspace_engagement(owner_tok, ws_a, 'transition_lead',
+        jsonb_build_object('leadId', v_lead, 'revision', 1, 'toStage', 'WON'), 'eng-req-3');
+    IF res->>'code' <> 'LEAD_TRANSITION_INVALID' THEN RAISE EXCEPTION 'Skipped stage accepted: %', res; END IF;
+
+    res := public.workspace_engagement(owner_tok, ws_a, 'transition_lead',
+        jsonb_build_object('leadId', v_lead, 'revision', 7, 'toStage', 'QUALIFYING'), 'eng-req-4');
+    IF res->>'code' <> 'AI_CONFLICT' THEN RAISE EXCEPTION 'Stale revision accepted: %', res; END IF;
+
+    res := public.workspace_engagement(owner_tok, ws_a, 'transition_lead',
+        jsonb_build_object('leadId', v_lead, 'revision', 1, 'toStage', 'QUALIFYING'), 'eng-req-5');
+    IF res->'data'->>'stage' <> 'QUALIFYING' OR (res->'data'->>'revision')::int <> 2 THEN
+        RAISE EXCEPTION 'Qualifying transition failed: %', res;
+    END IF;
+
+    res := public.workspace_engagement(owner_tok, ws_a, 'record_consent',
+        jsonb_build_object('leadId', v_lead, 'status', 'GRANTED', 'source', 'Signed web form'), 'eng-req-6');
+    IF res->'data'->>'status' <> 'GRANTED' THEN RAISE EXCEPTION 'Consent not recorded: %', res; END IF;
+
+    res := public.workspace_engagement(owner_tok, ws_a, 'create_draft',
+        jsonb_build_object('leadId', v_lead, 'destination', 'nritax.ai/outreach', 'payload', 'Synthetic outreach A',
+            'costMicro', '1200', 'currency', 'INR', 'policyVersion', 'v1', 'expiresAt', expiry), 'eng-req-7');
+    v_draft := res->'data'->>'id';
+    IF v_draft IS NULL THEN RAISE EXCEPTION 'Draft not created: %', res; END IF;
+
+    -- Separation of duties: the author cannot approve their own draft.
+    res := public.workspace_engagement(owner_tok, ws_a, 'review_draft',
+        jsonb_build_object('draftId', v_draft, 'decision', 'APPROVE'), 'eng-req-8');
+    IF res->>'code' <> 'SEPARATION_OF_DUTIES' THEN RAISE EXCEPTION 'Author approved own draft: %', res; END IF;
+
+    res := public.workspace_engagement(reviewer_tok, ws_a, 'review_draft',
+        jsonb_build_object('draftId', v_draft, 'decision', 'APPROVE', 'reason', 'Checked copy'), 'eng-req-9');
+    IF res->'data'->>'decision' <> 'APPROVE' THEN RAISE EXCEPTION 'Reviewer approval failed: %', res; END IF;
+
+    -- Dispatch needs a verified, enabled connector.
+    res := public.workspace_engagement(owner_tok, ws_a, 'dispatch_draft',
+        jsonb_build_object('draftId', v_draft), 'eng-req-10');
+    IF res->>'code' <> 'CONNECTOR_UNVERIFIED' THEN RAISE EXCEPTION 'Dispatch without connector accepted: %', res; END IF;
+
+    res := public.workspace_engagement(owner_tok, ws_a, 'set_connector_verification',
+        jsonb_build_object('provider', 'NRITAX_AI', 'verifiedUntil', (now() + interval '30 days')::text), 'eng-req-11');
+    IF res->'data'->>'provider' IS NULL THEN RAISE EXCEPTION 'Verification not recorded: %', res; END IF;
+
+    res := public.workspace_engagement(owner_tok, ws_a, 'set_connector',
+        jsonb_build_object('provider', 'NRITAX_AI', 'enabled', true), 'eng-req-12');
+    IF (res->'data'->>'enabled')::boolean IS NOT TRUE THEN RAISE EXCEPTION 'Connector not enabled: %', res; END IF;
+
+    res := public.workspace_engagement(owner_tok, ws_a, 'dispatch_draft',
+        jsonb_build_object('draftId', v_draft), 'eng-req-13');
+    IF res->'data'->>'status' <> 'PENDING' THEN RAISE EXCEPTION 'Approved draft not dispatched: %', res; END IF;
+    v_pending := res->'data'->>'id';
+
+    res := public.workspace_engagement(owner_tok, ws_a, 'dispatch_draft',
+        jsonb_build_object('draftId', v_draft), 'eng-req-14');
+    IF res->>'code' <> 'DISPATCH_ALREADY_AUTHORIZED' THEN RAISE EXCEPTION 'Second dispatch accepted: %', res; END IF;
+
+    -- An edit is a new draft with a new envelope; the earlier approval does not carry over.
+    res := public.workspace_engagement(owner_tok, ws_a, 'create_draft',
+        jsonb_build_object('leadId', v_lead, 'destination', 'nritax.ai/outreach', 'payload', 'Synthetic outreach edited',
+            'costMicro', '1200', 'currency', 'INR', 'policyVersion', 'v1', 'expiresAt', expiry), 'eng-req-15');
+    v_edit := res->'data'->>'id';
+    res := public.workspace_engagement(owner_tok, ws_a, 'dispatch_draft',
+        jsonb_build_object('draftId', v_edit), 'eng-req-16');
+    IF res->>'code' <> 'APPROVAL_REQUIRED' THEN RAISE EXCEPTION 'Unreviewed edit dispatched: %', res; END IF;
+
+    -- A draft without a lead has no consent and cannot dispatch.
+    res := public.workspace_engagement(owner_tok, ws_a, 'create_draft',
+        jsonb_build_object('destination', 'nritax.ai/outreach', 'payload', 'Synthetic no lead',
+            'costMicro', '0', 'currency', 'INR', 'policyVersion', 'v1', 'expiresAt', expiry), 'eng-req-17');
+    v_nolead := res->'data'->>'id';
+    res := public.workspace_engagement(reviewer_tok, ws_a, 'review_draft',
+        jsonb_build_object('draftId', v_nolead, 'decision', 'APPROVE'), 'eng-req-18');
+    res := public.workspace_engagement(owner_tok, ws_a, 'dispatch_draft',
+        jsonb_build_object('draftId', v_nolead), 'eng-req-19');
+    IF res->>'code' <> 'CONSENT_REQUIRED' THEN RAISE EXCEPTION 'Draft without lead dispatched: %', res; END IF;
+
+    -- Withdrawn consent blocks a fresh, approved draft; the latest consent decides.
+    res := public.workspace_engagement(owner_tok, ws_a, 'record_consent',
+        jsonb_build_object('leadId', v_lead, 'status', 'WITHDRAWN', 'source', 'Opt-out email'), 'eng-req-20');
+    res := public.workspace_engagement(owner_tok, ws_a, 'create_draft',
+        jsonb_build_object('leadId', v_lead, 'destination', 'nritax.ai/outreach', 'payload', 'Synthetic outreach C',
+            'costMicro', '1200', 'currency', 'INR', 'policyVersion', 'v1', 'expiresAt', expiry), 'eng-req-21');
+    v_nolead := res->'data'->>'id';
+    res := public.workspace_engagement(reviewer_tok, ws_a, 'review_draft',
+        jsonb_build_object('draftId', v_nolead, 'decision', 'APPROVE'), 'eng-req-22');
+    res := public.workspace_engagement(owner_tok, ws_a, 'dispatch_draft',
+        jsonb_build_object('draftId', v_nolead), 'eng-req-23');
+    IF res->>'code' <> 'CONSENT_REQUIRED' THEN RAISE EXCEPTION 'Withdrawn consent dispatched: %', res; END IF;
+
+    res := public.workspace_engagement(owner_tok, ws_a, 'record_consent',
+        jsonb_build_object('leadId', v_lead, 'status', 'GRANTED', 'source', 'Re-confirmed by phone'), 'eng-req-24');
+
+    -- Kill switch blocks dispatch until disengaged.
+    res := public.workspace_engagement(owner_tok, ws_a, 'set_kill_switch',
+        jsonb_build_object('engaged', true, 'reason', 'Synthetic incident'), 'eng-req-25');
+    res := public.workspace_engagement(owner_tok, ws_a, 'dispatch_draft',
+        jsonb_build_object('draftId', v_nolead), 'eng-req-26');
+    IF res->>'code' <> 'KILL_SWITCH_ENGAGED' THEN RAISE EXCEPTION 'Kill switch did not block dispatch: %', res; END IF;
+    res := public.workspace_engagement(owner_tok, ws_a, 'set_kill_switch',
+        jsonb_build_object('engaged', false, 'reason', ''), 'eng-req-27');
+    res := public.workspace_engagement(owner_tok, ws_a, 'dispatch_draft',
+        jsonb_build_object('draftId', v_nolead), 'eng-req-28');
+    IF res->'data'->>'status' <> 'PENDING' THEN RAISE EXCEPTION 'Dispatch after disengage refused: %', res; END IF;
+
+    -- Cross-tenant isolation: workspace B sees nothing from A.
+    res := public.workspace_engagement(owner_tok, ws_b, 'list', NULL, NULL);
+    IF jsonb_array_length(res->'data'->'leads') <> 0 OR jsonb_array_length(res->'data'->'outbox') <> 0 THEN
+        RAISE EXCEPTION 'Tenant B sees tenant A engagement data: %', res;
+    END IF;
+    res := public.workspace_engagement(owner_tok, ws_b, 'dispatch_draft',
+        jsonb_build_object('draftId', v_draft), 'eng-req-29');
+    IF res->>'code' <> 'DRAFT_NOT_FOUND' THEN RAISE EXCEPTION 'Tenant B dispatched tenant A draft: %', res; END IF;
+    res := public.workspace_engagement(reviewer_tok, ws_b, 'list', NULL, NULL);
+    IF res->>'code' <> 'WORKSPACE_NOT_FOUND' THEN RAISE EXCEPTION 'Non-member read tenant B: %', res; END IF;
+
+    res := public.workspace_engagement(owner_tok, ws_a, 'list', NULL, NULL);
+    IF jsonb_array_length(res->'data'->'leads') <> 1 OR jsonb_array_length(res->'data'->'outbox') <> 2 THEN
+        RAISE EXCEPTION 'Unexpected tenant A snapshot: %', res;
+    END IF;
+END $$;
+
+-- Worker: claims and outcomes run as the engagement worker role.
+RESET ROLE;
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    ws_a uuid := '20000000-0000-4000-8000-000000000001';
+    n integer;
+    row_id uuid;
+    stuck_id uuid;
+    outcome_status text;
+BEGIN
+    -- Claim both pending rows once, then nothing while they are in flight.
+    SELECT count(*) INTO n FROM engagement_claim_outbox('worker-a', 10, 60) WHERE tenant_id = ws_a;
+    IF n <> 2 THEN RAISE EXCEPTION 'Expected two claimed rows, got %', n; END IF;
+    SELECT count(*) INTO n FROM engagement_claim_outbox('worker-b', 10, 60);
+    IF n <> 0 THEN RAISE EXCEPTION 'In-flight rows claimed twice: %', n; END IF;
+
+    SELECT id INTO row_id FROM outbox_event WHERE tenant_id = ws_a AND status = 'IN_FLIGHT' ORDER BY id LIMIT 1;
+    IF (SELECT engagement_record_outcome('worker-b', row_id, 'SENT', 'ref-x', NULL)) <> 'OUTBOX_LEASE_LOST' THEN
+        RAISE EXCEPTION 'Another worker recorded an outcome';
+    END IF;
+
+    -- A definite non-delivery returns the row to PENDING behind backoff.
+    outcome_status := engagement_record_outcome('worker-a', row_id, 'NOT_SENT', NULL, 'provider 503');
+    IF outcome_status <> 'PENDING' THEN RAISE EXCEPTION 'NOT_SENT did not return to PENDING: %', outcome_status; END IF;
+    SELECT count(*) INTO n FROM engagement_claim_outbox('worker-a', 10, 60) WHERE tenant_id = ws_a;
+    IF n <> 0 THEN RAISE EXCEPTION 'Backoff ignored: %', n; END IF;
+
+    -- The other row is confirmed sent with its provider reference.
+    SELECT id INTO stuck_id FROM outbox_event WHERE tenant_id = ws_a AND status = 'IN_FLIGHT' ORDER BY id LIMIT 1;
+    IF engagement_record_outcome('worker-a', stuck_id, 'SENT', 'nritax-ref-1', NULL) <> 'SENT' THEN
+        RAISE EXCEPTION 'SENT outcome not recorded';
+    END IF;
+
+    -- A lease that expires mid-send is UNKNOWN_OUTCOME and is never retried on its own.
+    EXECUTE 'RESET ROLE';
+    UPDATE outbox_event SET next_attempt_at = clock_timestamp() - interval '1 second' WHERE id = row_id;
+    EXECUTE 'SET LOCAL ROLE demandda_engagement_worker';
+    SELECT count(*) INTO n FROM engagement_claim_outbox('worker-a', 10, 60) WHERE tenant_id = ws_a;
+    IF n <> 1 THEN RAISE EXCEPTION 'Retry after backoff not claimed: %', n; END IF;
+    EXECUTE 'RESET ROLE';
+    UPDATE outbox_event SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id = row_id;
+    EXECUTE 'SET LOCAL ROLE demandda_engagement_worker';
+    IF engagement_expire_leases() <> 1 THEN RAISE EXCEPTION 'Expired lease not expired'; END IF;
+    SELECT count(*) INTO n FROM engagement_claim_outbox('worker-a', 10, 60) WHERE tenant_id = ws_a;
+    IF n <> 0 THEN RAISE EXCEPTION 'UNKNOWN_OUTCOME row was retried without reconciliation'; END IF;
+
+    -- Reconciliation with the provider's record returns it to PENDING, then SENT.
+    IF engagement_reconcile_outbox('worker-a', row_id, 'NOT_SENT', NULL) <> 'PENDING' THEN
+        RAISE EXCEPTION 'Reconcile NOT_SENT failed';
+    END IF;
+    SELECT count(*) INTO n FROM engagement_claim_outbox('worker-a', 10, 60) WHERE tenant_id = ws_a;
+    IF n <> 1 THEN RAISE EXCEPTION 'Reconciled row not claimable: %', n; END IF;
+    IF engagement_record_outcome('worker-a', row_id, 'SENT', 'nritax-ref-2', NULL) <> 'SENT' THEN
+        RAISE EXCEPTION 'Final SENT not recorded';
+    END IF;
+END $$;
+
+-- Audit trail and append-only history, read as the table owner.
+RESET ROLE;
+DO $$
+DECLARE
+    ws_a uuid := '20000000-0000-4000-8000-000000000001';
+    ws_b uuid := '20000000-0000-4000-8000-000000000002';
+    draft_row record;
+BEGIN
+    IF (SELECT count(*) FROM outbox_event WHERE tenant_id = ws_a AND status = 'SENT') <> 2 THEN
+        RAISE EXCEPTION 'Expected two SENT outbox rows';
+    END IF;
+    IF (SELECT count(*) FROM outbox_event WHERE tenant_id = ws_a AND status NOT IN ('SENT')) <> 0 THEN
+        RAISE EXCEPTION 'Outbox rows left unresolved';
+    END IF;
+
+    IF (SELECT count(*) FROM audit_event WHERE tenant_id = ws_a AND action = 'engagement.lead_created') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = ws_a AND action = 'engagement.lead_stage_changed') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = ws_a AND action = 'engagement.consent_recorded') <> 3
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = ws_a AND action = 'engagement.draft_created') <> 4
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = ws_a AND action = 'engagement.draft_reviewed') <> 3
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = ws_a AND action = 'engagement.dispatch_authorized') <> 2
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = ws_a AND action = 'engagement.kill_switch_set') <> 2
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = ws_a AND action = 'engagement.connector_set') <> 2
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = ws_a AND action = 'engagement.outbox_failed') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = ws_a AND action = 'engagement.outbox_sent') <> 2
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = ws_a AND action = 'engagement.outbox_reconciled') <> 1 THEN
+        RAISE EXCEPTION 'Unexpected engagement audit trail';
+    END IF;
+    IF EXISTS (SELECT 1 FROM audit_event WHERE tenant_id = ws_b AND action LIKE 'engagement.%') THEN
+        RAISE EXCEPTION 'Engagement audit leaked into tenant B';
+    END IF;
+
+    -- The stored envelope is the one recomputed from the draft's own fields.
+    FOR draft_row IN SELECT * FROM engagement_draft WHERE tenant_id = ws_a LOOP
+        IF draft_row.envelope_sha256 <> engagement_envelope_sha256(ws_a, draft_row.id, draft_row.destination,
+            draft_row.payload, draft_row.cost_micro, draft_row.currency, draft_row.policy_version, draft_row.expires_at) THEN
+            RAISE EXCEPTION 'Envelope does not match its draft id: %', draft_row.id;
+        END IF;
+    END LOOP;
+
+    -- Approvals and consent history are append-only, even for the table owner.
+    BEGIN
+        UPDATE approval_review SET decision = 'REJECT' WHERE tenant_id = ws_a;
+        RAISE EXCEPTION 'Approval review accepted an UPDATE';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        DELETE FROM dispatch_authorization WHERE tenant_id = ws_a;
+        RAISE EXCEPTION 'Dispatch authorization accepted a DELETE';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        UPDATE consent_record SET status = 'GRANTED' WHERE tenant_id = ws_a;
+        RAISE EXCEPTION 'Consent record accepted an UPDATE';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END $$;
+ROLLBACK TO SAVEPOINT engagement_check;
+
 ROLLBACK;

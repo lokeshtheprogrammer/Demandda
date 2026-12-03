@@ -102,3 +102,15 @@ Hosted CI passed at `ef288fc` (run `47052704948`): format, lint, database valida
 | `apps/web/test/authenticated/workspaces.spec.ts` | Record through the browser, exact micro-unit display, snapshot entry, and visible overlap alert.                                                                                                              |
 
 Known gap: the API does not import `packages/domain`, so the economics rules are enforced in SQL and in the route's shape checks rather than through the shared TypeScript validator.
+
+## S2 knowledge base verification
+
+Hosted CI passed at `9509963` (run `47058953523`).
+
+| Evidence                                         | Coverage                                                                                                                                                                   |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/security/tenant-boundary.sql`             | Duplicate base and document rejection, unknown base, short query rejection, chunk count against stored rows, tenant B search isolation, and knowledge audit counts.        |
+| `apps/api/test/oidc.integration.mjs`             | Unauthenticated 401, empty list, CSRF 403, duplicate 409, unknown base 404, multi-passage ingest, search 200, invalid operation 422, revoked-member 404, and audit counts. |
+| `apps/web/test/authenticated/workspaces.spec.ts` | Create base, ingest document, and search result through the browser.                                                                                                       |
+
+Known limits: chunking is fixed-width (800 characters), search uses the `simple` configuration without stemming, and vector retrieval is deferred.

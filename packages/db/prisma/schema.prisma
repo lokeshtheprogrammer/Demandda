@@ -724,6 +724,7 @@ model OutboxEvent {
   @@map("outbox_event")
 }
 
+
 model KnowledgeChunk {
   id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId        String   @map("tenant_id") @db.Uuid
@@ -732,7 +733,7 @@ model KnowledgeChunk {
   ordinal         Int
   content         String   @db.VarChar(1000)
   searchVector    Unsupported("tsvector")? @default(dbgenerated("to_tsvector('simple'::regconfig, (content)::text)")) @map("search_vector")
-  createdAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   base            KnowledgeBase    @relation(fields: [tenantId, knowledgeBaseId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
   document        KnowledgeDocument @relation(fields: [tenantId, documentId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
@@ -753,7 +754,7 @@ model DemandSignal {
   observedAt      DateTime @map("observed_at") @db.Timestamptz
   sourceReference String?  @map("source_reference") @db.VarChar(2048)
   revision        Int      @default(1)
-  createdAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   revisions       DemandSignalRevision[]
   matches         OpportunityMatch[]
@@ -773,7 +774,7 @@ model DemandSignalRevision {
   observedAt      DateTime @map("observed_at") @db.Timestamptz
   sourceReference String?  @map("source_reference") @db.VarChar(2048)
   actorId         String   @map("actor_id") @db.Uuid
-  createdAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   signal          DemandSignal @relation(fields: [tenantId, demandSignalId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
 
@@ -789,7 +790,7 @@ model ScoringConfig {
   evidenceBps    Int      @map("evidence_bps")
   freshnessBps   Int      @map("freshness_bps")
   commercialBps  Int      @map("commercial_bps")
-  createdAt      DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([tenantId, id])
@@ -807,7 +808,7 @@ model OpportunityMatch {
   scoreInputs      Json     @map("score_inputs")
   fitScore         Int?     @map("fit_score")
   feasibilityStatus String  @map("feasibility_status") @db.VarChar(16)
-  createdAt        DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   signal           DemandSignal @relation(fields: [tenantId, demandSignalId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
   offering         BusinessOffering? @relation(fields: [tenantId, offeringId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
@@ -829,7 +830,7 @@ model FeasibilityAssessment {
   status             String   @db.VarChar(16)
   reasons            Json     @default("[]")
   requirements       Json     @default("[]")
-  createdAt          DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   match              OpportunityMatch @relation(fields: [tenantId, opportunityMatchId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
 
@@ -845,7 +846,7 @@ model OpportunityDecision {
   action             String   @db.VarChar(8)
   reason             String   @db.VarChar(500)
   actorId            String   @map("actor_id") @db.Uuid
-  createdAt          DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   match              OpportunityMatch @relation(fields: [tenantId, opportunityMatchId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
 
@@ -872,8 +873,8 @@ model Goal {
   status    String   @default("ACTIVE") @db.VarChar(16)
   revision  Int      @default(1)
   createdBy String   @map("created_by") @db.Uuid
-  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
-  updatedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
   tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   runs      AgentRun[]
   schedules RecurringSchedule[]
@@ -888,8 +889,8 @@ model TenantToolConfig {
   toolKey   String   @map("tool_key") @db.VarChar(64)
   enabled   Boolean
   updatedBy String   @map("updated_by") @db.Uuid
-  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
-  updatedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
   tenant    Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   tool      ToolRegistry @relation(fields: [toolKey], references: [key], onDelete: Restrict, onUpdate: NoAction)
 
@@ -905,7 +906,7 @@ model BudgetPolicy {
   periodKind  String   @default("MONTHLY") @map("period_kind") @db.VarChar(8)
   limitMicro  BigInt   @map("limit_micro")
   createdBy   String   @map("created_by") @db.Uuid
-  createdAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([tenantId, id])
@@ -925,8 +926,8 @@ model AgentRun {
   periodStart       DateTime @map("period_start") @db.Date
   fenceToken        BigInt   @default(0) @map("fence_token")
   requestedBy       String   @map("requested_by") @db.Uuid
-  createdAt         DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
-  updatedAt         DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime @default(now()) @map("updated_at") @db.Timestamptz
   tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   goal              Goal     @relation(fields: [tenantId, goalId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
   tasks             AgentTask[]
@@ -946,7 +947,7 @@ model AgentTask {
   toolKey     String   @map("tool_key") @db.VarChar(64)
   status      String   @db.VarChar(16)
   output      Json     @default("{}") @db.JsonB
-  createdAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   run         AgentRun @relation(fields: [tenantId, agentRunId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
   tool        ToolRegistry @relation(fields: [toolKey], references: [key], onDelete: Restrict, onUpdate: NoAction)
@@ -964,7 +965,7 @@ model BudgetLedger {
   entryKind   String   @map("entry_kind") @db.VarChar(8)
   amountMicro BigInt   @map("amount_micro")
   agentRunId  String   @map("agent_run_id") @db.Uuid
-  createdAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   run         AgentRun @relation(fields: [tenantId, agentRunId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
 
@@ -980,7 +981,7 @@ model BudgetAlert {
   thresholdBps   Int      @map("threshold_bps")
   committedMicro BigInt   @map("committed_micro")
   limitMicro     BigInt   @map("limit_micro")
-  createdAt      DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([tenantId, id])
@@ -997,8 +998,8 @@ model RecurringSchedule {
   enabled    Boolean  @default(true)
   fenceToken BigInt   @default(0) @map("fence_token")
   createdBy  String   @map("created_by") @db.Uuid
-  createdAt  DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
-  updatedAt  DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz
   tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   goal       Goal     @relation(fields: [tenantId, goalId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
 

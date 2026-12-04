@@ -35,7 +35,64 @@ export function postgresGates(db: LeaseQuery) {
       );
       return decide((rows[0] as { result: unknown } | undefined)?.result);
     },
+    // Reserves and records one due occurrence, atomically in the database. A
+    // refusal such as BUDGET_EXCEEDED or NOT_DUE is returned, not thrown.
+    async enqueueOccurrence(
+      tenantId: string,
+      scheduleId: string,
+    ): Promise<OccurrenceDecision> {
+      const { rows } = await db.query(
+        "SELECT public.worker_enqueue_schedule_occurrence($1::uuid, $2::uuid) AS result",
+        [tenantId, scheduleId],
+      );
+      return decideOccurrence(
+        (rows[0] as { result: unknown } | undefined)?.result,
+      );
+    },
   };
+}
+
+export type OccurrenceDecision =
+  | {
+      allowed: true;
+      created: boolean;
+      runId: string;
+      fenceToken: number;
+      occurrence: string;
+    }
+  | { allowed: false; code: string; runId?: string };
+
+const uuidText =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function decideOccurrence(result: unknown): OccurrenceDecision {
+  const body = result as Record<string, unknown> | null;
+  if (body && typeof body.code === "string") {
+    return {
+      allowed: false,
+      code: body.code,
+      ...(typeof body.runId === "string" ? { runId: body.runId } : {}),
+    };
+  }
+  const data = body?.data as Record<string, unknown> | undefined;
+  if (
+    data &&
+    typeof data.runId === "string" &&
+    uuidText.test(data.runId) &&
+    typeof data.fenceToken === "number" &&
+    Number.isSafeInteger(data.fenceToken) &&
+    typeof data.occurrence === "string" &&
+    typeof data.created === "boolean"
+  ) {
+    return {
+      allowed: true,
+      created: data.created,
+      runId: data.runId,
+      fenceToken: data.fenceToken,
+      occurrence: data.occurrence,
+    };
+  }
+  throw new Error("occurrence returned an unrecognised decision");
 }
 
 // PRD §8.5 deterministic priority: reconciliation and replies first, then

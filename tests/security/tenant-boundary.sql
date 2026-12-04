@@ -1816,4 +1816,68 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT due_schedule_check;
 
+SAVEPOINT schedule_occurrence_check;
+RESET ROLE;
+INSERT INTO tenant_settings (tenant_id, dispatch_paused)
+VALUES ('20000000-0000-4000-8000-000000000001', false)
+ON CONFLICT (tenant_id) DO NOTHING;
+INSERT INTO goal (id, tenant_id, title, objective, status, revision, created_by)
+VALUES ('80000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 'Occurrence fixture', '', 'ACTIVE', 1, '10000000-0000-4000-8000-000000000001');
+INSERT INTO budget_policy (tenant_id, version, limit_micro, created_by)
+VALUES ('20000000-0000-4000-8000-000000000001', 1, 1000000, '10000000-0000-4000-8000-000000000001');
+-- One due schedule that missed a period, one due schedule for the budget path, one disabled.
+INSERT INTO recurring_schedule (id, tenant_id, goal_id, cadence, next_run_at, enabled, fence_token, created_by) VALUES
+  ('81000000-0000-4000-8000-000000000011', '20000000-0000-4000-8000-000000000001', '80000000-0000-4000-8000-000000000001', 'DAILY', now() - interval '25 hours', true, 0, '10000000-0000-4000-8000-000000000001'),
+  ('81000000-0000-4000-8000-000000000012', '20000000-0000-4000-8000-000000000001', '80000000-0000-4000-8000-000000000001', 'DAILY', now() - interval '1 minute', true, 0, '10000000-0000-4000-8000-000000000001'),
+  ('81000000-0000-4000-8000-000000000013', '20000000-0000-4000-8000-000000000001', '80000000-0000-4000-8000-000000000001', 'DAILY', now() - interval '1 minute', false, 0, '10000000-0000-4000-8000-000000000001');
+
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    res jsonb;
+    run_rows integer;
+BEGIN
+    -- A due schedule is enqueued once; the missed period collapses to one occurrence.
+    res := public.worker_enqueue_schedule_occurrence('20000000-0000-4000-8000-000000000001', '81000000-0000-4000-8000-000000000011');
+    IF res->'data'->>'created' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Due schedule not enqueued: %', res; END IF;
+    IF res->'data'->>'skipped' IS DISTINCT FROM '1' THEN RAISE EXCEPTION 'Missed period not collapsed: %', res; END IF;
+
+    -- The queued run exists for this tenant with the zero fence the worker will check.
+    SELECT count(*) INTO run_rows FROM public.worker_current_run(
+        '20000000-0000-4000-8000-000000000001', (res->'data'->>'runId')::uuid)
+    WHERE status = 'QUEUED' AND fence_token = 0;
+    IF run_rows <> 1 THEN RAISE EXCEPTION 'Enqueued run is not QUEUED at fence 0: %', res; END IF;
+
+    -- A duplicate tick for the same schedule is refused: it is no longer due.
+    res := public.worker_enqueue_schedule_occurrence('20000000-0000-4000-8000-000000000001', '81000000-0000-4000-8000-000000000011');
+    IF res->>'code' IS DISTINCT FROM 'NOT_DUE' THEN RAISE EXCEPTION 'Duplicate tick created another run: %', res; END IF;
+
+    -- A disabled schedule and an unknown schedule are refused.
+    res := public.worker_enqueue_schedule_occurrence('20000000-0000-4000-8000-000000000001', '81000000-0000-4000-8000-000000000013');
+    IF res->>'code' IS DISTINCT FROM 'SCHEDULE_DISABLED' THEN RAISE EXCEPTION 'Disabled schedule enqueued: %', res; END IF;
+    res := public.worker_enqueue_schedule_occurrence('20000000-0000-4000-8000-000000000001', '81000000-0000-4000-8000-000000000099');
+    IF res->>'code' IS DISTINCT FROM 'SCHEDULE_NOT_FOUND' THEN RAISE EXCEPTION 'Unknown schedule enqueued: %', res; END IF;
+
+    -- The worker cannot write or read occurrence history directly.
+    BEGIN
+        PERFORM 1 FROM public.schedule_occurrence LIMIT 1;
+        RAISE EXCEPTION 'Engagement worker read schedule_occurrence directly';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END $$;
+
+RESET ROLE;
+-- A newer policy version with no headroom must refuse the next occurrence.
+INSERT INTO budget_policy (tenant_id, version, limit_micro, created_by)
+VALUES ('20000000-0000-4000-8000-000000000001', 2, 0, '10000000-0000-4000-8000-000000000001');
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    res jsonb;
+BEGIN
+    res := public.worker_enqueue_schedule_occurrence('20000000-0000-4000-8000-000000000001', '81000000-0000-4000-8000-000000000012');
+    IF res->>'code' IS DISTINCT FROM 'BUDGET_EXCEEDED' THEN RAISE EXCEPTION 'Exhausted budget still reserved: %', res; END IF;
+END $$;
+ROLLBACK TO SAVEPOINT schedule_occurrence_check;
+
 ROLLBACK;

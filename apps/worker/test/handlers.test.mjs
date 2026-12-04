@@ -44,6 +44,40 @@ test("the run gate passes the tenant, run and fence to the guarded function", as
   assert.deepEqual(db.calls[0].params, [tenant, run, 4]);
 });
 
+test("an occurrence decision is parsed, refusals pass through, and bad shapes fail closed", async () => {
+  const created = postgresGates(
+    fakeDb({
+      data: {
+        created: true,
+        runId: run,
+        fenceToken: 0,
+        occurrence: "2026-12-04T00:00:00Z",
+        skipped: 0,
+      },
+    }),
+  );
+  assert.deepEqual(await created.enqueueOccurrence(tenant, run), {
+    allowed: true,
+    created: true,
+    runId: run,
+    fenceToken: 0,
+    occurrence: "2026-12-04T00:00:00Z",
+  });
+  const refused = postgresGates(
+    fakeDb({ code: "BUDGET_EXCEEDED", runId: run }),
+  );
+  assert.deepEqual(await refused.enqueueOccurrence(tenant, run), {
+    allowed: false,
+    code: "BUDGET_EXCEEDED",
+    runId: run,
+  });
+  const malformed = postgresGates(fakeDb({ data: { created: true } }));
+  await assert.rejects(
+    malformed.enqueueOccurrence(tenant, run),
+    /unrecognised decision/,
+  );
+});
+
 test("the scheduler order is reconcile, dispatch, agent, discovery, ingestion, maintenance", () => {
   assert.deepEqual(
     prioritise([
@@ -122,10 +156,8 @@ test("a run-bearing job without a fence token is rejected as unrecoverable", asy
   );
 });
 
-test("the scheduler reports due schedules and asks for at most 25 per tick", async () => {
-  const logged = [];
-  const asked = [];
-  const handlers = buildHandlers({
+const schedulerDeps = ({ decision, asked, enqueued, logged }) =>
+  buildHandlers({
     gates: {
       tenant: async () => ({ allowed: true }),
       run: async () => ({ allowed: true }),
@@ -136,18 +168,63 @@ test("the scheduler reports due schedules and asks for at most 25 per tick", asy
       return [
         {
           tenantId: tenant,
+          scheduleId: run,
           goalId: run,
           cadence: "DAILY",
           nextRunAt: "2026-12-04T00:00:00Z",
-          fenceToken: 1,
+          fenceToken: 0,
         },
       ];
     },
+    enqueueOccurrence: async () => decision,
+    enqueueAgent: async (jobId, data) => enqueued.push({ jobId, data }),
     log: (event) => logged.push(event),
+  });
+
+test("the scheduler enqueues each created occurrence with its run and fence", async () => {
+  const asked = [];
+  const enqueued = [];
+  const logged = [];
+  const handlers = schedulerDeps({
+    decision: {
+      allowed: true,
+      created: true,
+      runId: "33333333-3333-4333-8333-333333333333",
+      fenceToken: 0,
+      occurrence: "2026-12-04T00:00:00.000Z",
+    },
+    asked,
+    enqueued,
+    logged,
   });
   await handlers.scheduler(job("scheduler", { tenantId: tenant }));
   assert.deepEqual(asked, [25]);
-  assert.deepEqual(logged, [{ event: "scheduler_due_found", count: 1 }]);
+  assert.equal(enqueued.length, 1);
+  assert.equal(enqueued[0].jobId, `schedule:${run}:2026-12-04T00:00:00.000Z`);
+  assert.deepEqual(enqueued[0].data, {
+    tenantId: tenant,
+    targetId: run,
+    runId: "33333333-3333-4333-8333-333333333333",
+    fenceToken: 0,
+    occurrence: "2026-12-04T00:00:00.000Z",
+  });
+  assert.equal(logged[0].event, "scheduler_occurrence_enqueued");
+});
+
+test("a refused occurrence, such as an exhausted budget, enqueues nothing", async () => {
+  const enqueued = [];
+  const logged = [];
+  const handlers = schedulerDeps({
+    decision: { allowed: false, code: "BUDGET_EXCEEDED", runId: run },
+    asked: [],
+    enqueued,
+    logged,
+  });
+  await handlers.scheduler(job("scheduler", { tenantId: tenant }));
+  assert.equal(enqueued.length, 0);
+  assert.deepEqual(logged, [
+    { event: "scheduler_occurrence_refused", code: "BUDGET_EXCEEDED" },
+  ]);
 });
 
 test("the scheduler is an idle logged no-op without a due-schedule source", async () => {

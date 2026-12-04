@@ -1,7 +1,8 @@
 import { UnrecoverableError } from "bullmq";
 import type { Handlers, Handler } from "./runtime.js";
-import type { GateDecision } from "./gates.js";
+import type { GateDecision, OccurrenceDecision } from "./gates.js";
 import type { JobPayload } from "./payload.js";
+import { occurrenceKey } from "./scheduler.js";
 
 export type HandlerDeps = {
   gates: {
@@ -17,11 +18,19 @@ export type HandlerDeps = {
   // Due recurring schedules, already filtered through the tenant gate by the
   // guarded worker_due_schedules function. Absent when the worker DB is not set.
   dueSchedules?: (limit: number) => Promise<DueSchedule[]>;
+  // Reserves one occurrence in the database and returns the run to enqueue.
+  enqueueOccurrence?: (
+    tenantId: string,
+    scheduleId: string,
+  ) => Promise<OccurrenceDecision>;
+  // Puts one agent job on the agent queue, keyed so BullMQ dedupes it.
+  enqueueAgent?: (jobId: string, data: JobPayload) => Promise<void>;
   log: (event: Record<string, unknown>) => void;
 };
 
 export type DueSchedule = {
   tenantId: string;
+  scheduleId: string;
   goalId: string;
   cadence: string;
   nextRunAt: string;
@@ -82,13 +91,38 @@ export function buildHandlers(deps: HandlerDeps): Handlers {
     ingestion: runBearing("ingestion"),
     scheduler: async ({ payload }) => {
       if (await refusedBy("scheduler", payload)) return;
-      if (!deps.dueSchedules) {
+      if (!deps.dueSchedules || !deps.enqueueOccurrence || !deps.enqueueAgent) {
         deps.log({ event: "scheduler_tick_idle", reason: "NO_DUE_SOURCE" });
         return;
       }
-      // Occurrence enqueueing is not built yet, so a tick only reports what is due.
       const due = await deps.dueSchedules(25);
-      deps.log({ event: "scheduler_due_found", count: due.length });
+      for (const schedule of due) {
+        const decision = await deps.enqueueOccurrence(
+          schedule.tenantId,
+          schedule.scheduleId,
+        );
+        if (!decision.allowed) {
+          deps.log({
+            event: "scheduler_occurrence_refused",
+            code: decision.code,
+          });
+          continue;
+        }
+        await deps.enqueueAgent(
+          occurrenceKey(schedule.scheduleId, new Date(decision.occurrence)),
+          {
+            tenantId: schedule.tenantId,
+            targetId: schedule.goalId,
+            runId: decision.runId,
+            fenceToken: decision.fenceToken,
+            occurrence: decision.occurrence,
+          },
+        );
+        deps.log({
+          event: "scheduler_occurrence_enqueued",
+          created: decision.created,
+        });
+      }
     },
     maintenance: async ({ payload }) => {
       if (await refusedBy("maintenance", payload)) return;

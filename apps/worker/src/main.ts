@@ -1,4 +1,8 @@
 import { Pool } from "pg";
+import { Queue } from "bullmq";
+import { Redis } from "ioredis";
+import { defaultJobOptions } from "./queues.js";
+import type { JobPayload } from "./payload.js";
 import { startRuntime } from "./runtime.js";
 import { startOutboxRunner } from "./outbox-runner.js";
 import { postgresLeaseStore } from "./lease-store.js";
@@ -35,9 +39,16 @@ const workerDb: OutboxDb | null = workerPool
 const unconfigured = async (): Promise<never> => {
   throw new Error("worker database not configured");
 };
-const gates = workerDb
-  ? postgresGates(workerDb)
-  : { tenant: unconfigured, run: unconfigured };
+const pgGates = workerDb ? postgresGates(workerDb) : null;
+const gates = pgGates ?? { tenant: unconfigured, run: unconfigured };
+
+// Producer for the agent queue. Scheduler jobs use it to hand off occurrences.
+const agentQueue = redisUrl
+  ? new Queue("agent", {
+      connection: new Redis(redisUrl, { maxRetriesPerRequest: null }),
+      defaultJobOptions,
+    })
+  : null;
 
 const adapter = createNritaxAdapter(process.env);
 const worker = `dispatch:${process.pid}`;
@@ -53,16 +64,26 @@ const handlers = buildHandlers({
   dueSchedules: workerPool
     ? async (limit: number) => {
         const result = await workerPool.query(
-          "SELECT due_tenant_id::text AS tenant_id, due_goal_id::text AS goal_id, due_cadence AS cadence, due_next_run_at::text AS next_run_at, due_fence_token::text AS fence_token FROM public.worker_due_schedules($1::integer)",
+          "SELECT due_tenant_id::text AS tenant_id, due_schedule_id::text AS schedule_id, due_goal_id::text AS goal_id, due_cadence AS cadence, due_next_run_at::text AS next_run_at, due_fence_token::text AS fence_token FROM public.worker_due_schedules($1::integer)",
           [limit],
         );
         return result.rows.map((row) => ({
           tenantId: row.tenant_id as string,
+          scheduleId: row.schedule_id as string,
           goalId: row.goal_id as string,
           cadence: row.cadence as string,
           nextRunAt: row.next_run_at as string,
           fenceToken: Number(row.fence_token),
         }));
+      }
+    : undefined,
+  enqueueOccurrence: pgGates
+    ? (tenantId: string, scheduleId: string) =>
+        pgGates.enqueueOccurrence(tenantId, scheduleId)
+    : undefined,
+  enqueueAgent: agentQueue
+    ? async (jobId: string, data: JobPayload) => {
+        await agentQueue.add("agent", data, { jobId });
       }
     : undefined,
   runOutbox: async () => {
@@ -112,8 +133,11 @@ if (engagementDatabaseUrl) {
 }
 
 const stop = () =>
-  void Promise.all([runtime.close(), outbox.stop(), workerPool?.end()]).then(
-    () => process.exit(0),
-  );
+  void Promise.all([
+    runtime.close(),
+    outbox.stop(),
+    workerPool?.end(),
+    agentQueue?.close(),
+  ]).then(() => process.exit(0));
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);

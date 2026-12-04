@@ -119,6 +119,7 @@ model Tenant {
   agentRuns            AgentRun[]
   agentTasks           AgentTask[]
   budgetLedgers        BudgetLedger[]
+  scheduleOccurrences  ScheduleOccurrence[]
   budgetAlerts         BudgetAlert[]
   recurringSchedules   RecurringSchedule[]
   evidenceRecords      EvidenceRecord[]
@@ -954,6 +955,7 @@ model AgentRun {
   goal              Goal     @relation(fields: [tenantId, goalId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
   tasks             AgentTask[]
   ledger            BudgetLedger[]
+  occurrences       ScheduleOccurrence[]
 
   @@unique([tenantId, id])
   @@index([tenantId, goalId], map: "agent_run_tenant_id_goal_idx")
@@ -1024,10 +1026,28 @@ model RecurringSchedule {
   updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz
   tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   goal       Goal     @relation(fields: [tenantId, goalId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  occurrences ScheduleOccurrence[]
 
   @@unique([tenantId, id])
   @@index([tenantId, nextRunAt], map: "recurring_schedule_tenant_id_next_run_at_idx")
   @@map("recurring_schedule")
+}
+
+model ScheduleOccurrence {
+  id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String            @map("tenant_id") @db.Uuid
+  scheduleId   String            @map("schedule_id") @db.Uuid
+  occurrenceAt DateTime          @map("occurrence_at") @db.Timestamptz
+  agentRunId   String            @map("agent_run_id") @db.Uuid
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  tenant       Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  schedule     RecurringSchedule @relation(fields: [tenantId, scheduleId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  run          AgentRun          @relation(fields: [tenantId, agentRunId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, scheduleId, occurrenceAt])
+  @@unique([tenantId, agentRunId])
+  @@map("schedule_occurrence")
 }
 
 model DataRequest {

@@ -1622,4 +1622,25 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT webhook_check;
 
+SAVEPOINT lease_check;
+RESET ROLE;
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    lease_rows integer;
+BEGIN
+    -- An unknown run resolves to no lease, never to another tenant's run.
+    SELECT count(*) INTO lease_rows FROM public.worker_current_run(
+        '20000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000001');
+    IF lease_rows <> 0 THEN RAISE EXCEPTION 'Unknown run resolved to a lease'; END IF;
+
+    -- The engagement worker role has no direct table access to agent_run.
+    BEGIN
+        PERFORM 1 FROM public.agent_run LIMIT 1;
+        RAISE EXCEPTION 'Engagement worker read agent_run directly';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END $$;
+ROLLBACK TO SAVEPOINT lease_check;
+
 ROLLBACK;

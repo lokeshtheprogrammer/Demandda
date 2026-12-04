@@ -1,5 +1,7 @@
+import { Pool } from "pg";
 import { startRuntime, type Handlers } from "./runtime.js";
 import { startOutboxRunner } from "./outbox-runner.js";
+import { postgresLeaseStore } from "./lease-store.js";
 
 // Handlers for ingestion, discovery, agent, dispatch, reconcile and maintenance
 // are wired in later slices. Until then a job that reaches one fails and is
@@ -25,23 +27,32 @@ if (!redisUrl) {
   process.exit(1);
 }
 
-// No lease store is configured yet: runs cannot be fenced until the Postgres
-// adapter lands, so a run-bearing job fails closed rather than running unfenced.
+const log = (event: Record<string, unknown>) =>
+  console.log(JSON.stringify(event));
+const engagementDatabaseUrl = process.env.ENGAGEMENT_WORKER_DATABASE_URL;
+
+// Run-bearing jobs are fenced through the engagement worker role, which reads the
+// fence token from the guarded worker_current_run function. Without that database
+// a run-bearing job fails closed rather than running unfenced.
+const leasePool = engagementDatabaseUrl
+  ? new Pool({ connectionString: engagementDatabaseUrl, max: 2 })
+  : null;
 const runtime = startRuntime({
   redisUrl,
-  leases: {
-    currentRun: async () => {
-      throw new Error("lease store not configured");
-    },
-  },
+  leases: leasePool
+    ? postgresLeaseStore({
+        query: (sql, params) => leasePool.query(sql, params),
+      })
+    : {
+        currentRun: async () => {
+          throw new Error("lease store not configured");
+        },
+      },
   handlers,
 });
 
 // The NRITAX.AI outbox runs only when the engagement worker database is configured
 // AND the connector is enabled. Otherwise it stays idle and claims nothing.
-const log = (event: Record<string, unknown>) =>
-  console.log(JSON.stringify(event));
-const engagementDatabaseUrl = process.env.ENGAGEMENT_WORKER_DATABASE_URL;
 let outbox: { stop: () => Promise<void> } = { stop: async () => {} };
 if (engagementDatabaseUrl) {
   outbox = startOutboxRunner({
@@ -60,8 +71,8 @@ if (engagementDatabaseUrl) {
 }
 
 const stop = () =>
-  void Promise.all([runtime.close(), outbox.stop()]).then(() =>
-    process.exit(0),
+  void Promise.all([runtime.close(), outbox.stop(), leasePool?.end()]).then(
+    () => process.exit(0),
   );
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);

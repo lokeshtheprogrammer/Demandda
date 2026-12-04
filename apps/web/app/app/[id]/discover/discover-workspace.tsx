@@ -65,6 +65,11 @@ export type Match = {
   createdAt: string;
   stale?: string[];
   capacityState?: string | null;
+  demand?: {
+    requestedUnits: string;
+    windowStart: string;
+    windowEnd: string;
+  } | null;
   scoredAt?: string;
   rescoreCount?: number;
 };
@@ -96,6 +101,12 @@ export type DiscoverData = {
   signals: Signal[];
   offerings: { id: string; name: string }[];
   capabilities: { id: string; name: string }[];
+  capabilityLinks: {
+    capabilityId: string;
+    offeringId: string;
+    offeringName: string;
+    offeringActive: boolean;
+  }[];
   scoringConfig: {
     version: number;
     evidenceBps: number;
@@ -201,10 +212,13 @@ const errorMessages: Record<string, string> = {
   DISCOVER_WRITE_FORBIDDEN: "Your role cannot make this change.",
   DEMAND_SIGNAL_NOT_FOUND: "That demand signal was not found.",
   OPPORTUNITY_TARGET_NOT_FOUND: "That offering or capability was not found.",
+  OFFERING_NOT_FOUND: "That offering is not active in this workspace.",
+  LINK_NOT_FOUND: "That offering is not linked to this capability.",
+  SCORING_CONFIG_STALE:
+    "The scoring weights changed while you were working. Refresh and try again.",
   MATCH_EXISTS:
     "That signal is already scored against this offering or capability.",
   MATCH_NOT_FOUND: "That match was not found.",
-  SCORING_CONFIG_STALE: "The scoring settings changed. Refresh and try again.",
   REVISION_CONFLICT: "The signal changed. Refresh and try again.",
   MATCH_INPUTS_STALE: "The match inputs changed. Re-score it and try again.",
   WORKSPACE_SUSPENDED: "This workspace is suspended.",
@@ -353,6 +367,19 @@ export function DiscoverWorkspace({
         `Scoring weights saved as version ${Number(saved.version ?? data.scoringConfig.version + 1)}; ${Number(saved.rescored ?? 0)} matches re-scored.`,
       );
     }
+  }
+
+  // Links an active offering to a capability. Capacity for the capability is
+  // verified through its linked offerings only.
+  async function onLink(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const saved = await send({
+      operation: "link_capability",
+      capabilityId: String(fields.get("capabilityId") ?? ""),
+      offeringId: String(fields.get("offeringId") ?? ""),
+    });
+    if (saved) setNotice("Offering linked to the capability.");
   }
 
   async function onRescore(target: { matchId?: string }) {
@@ -611,6 +638,83 @@ export function DiscoverWorkspace({
         ) : null}
       </section>
 
+      <section
+        aria-labelledby="capability-links-heading"
+        className="discover-panel"
+      >
+        <h2 id="capability-links-heading">Capability capacity links</h2>
+        <p className="discover-meta">
+          A capability is verified for capacity only through the active
+          offerings linked to it.
+        </p>
+        {data.capabilityLinks.length === 0 ? (
+          <p>No offerings are linked to a capability yet.</p>
+        ) : (
+          <ul aria-label="Linked offerings">
+            {data.capabilityLinks.map((link) => {
+              const capability = data.capabilities.find(
+                (item) => item.id === link.capabilityId,
+              );
+              const capabilityName = capability?.name ?? "Capability";
+              return (
+                <li key={`${link.capabilityId}:${link.offeringId}`}>
+                  {capabilityName} linked to {link.offeringName}
+                  {link.offeringActive ? "" : " (offering inactive)"}
+                  {canDecide ? (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        disabled={pending}
+                        aria-label={`Unlink ${link.offeringName} from ${capabilityName}`}
+                        onClick={() =>
+                          send({
+                            operation: "unlink_capability",
+                            capabilityId: link.capabilityId,
+                            offeringId: link.offeringId,
+                          })
+                        }
+                      >
+                        Unlink
+                      </button>
+                    </>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {canDecide &&
+        data.capabilities.length > 0 &&
+        data.offerings.length > 0 ? (
+          <form onSubmit={onLink} className="workspace-form">
+            <label>
+              Capability
+              <select name="capabilityId" required>
+                {data.capabilities.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Offering
+              <select name="offeringId" required>
+                {data.offerings.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button type="submit" disabled={pending}>
+              Link offering
+            </button>
+          </form>
+        ) : null}
+      </section>
+
       <section aria-labelledby="signals-heading">
         <h2 id="signals-heading">Demand signals</h2>
         {data.signals.length === 0 ? (
@@ -785,6 +889,13 @@ export function DiscoverWorkspace({
                             openDetails(signal.id, match.id, trigger)
                           }
                         />
+                        {match.demand ? (
+                          <p className="discover-meta">
+                            Requested {match.demand.requestedUnits} units from{" "}
+                            {day(match.demand.windowStart)} to{" "}
+                            {day(match.demand.windowEnd)} (UTC)
+                          </p>
+                        ) : null}
                         <p className="discover-meta">
                           {match.capacityState
                             ? (capacityLabels[match.capacityState] ??

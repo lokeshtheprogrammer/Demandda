@@ -16,6 +16,9 @@ const operations = [
   "create_match",
   "record_decision",
   "set_scoring_config",
+  "link_capability",
+  "unlink_capability",
+  "rescore",
 ] as const;
 const successStatus: Record<(typeof operations)[number], number> = {
   create_signal: 201,
@@ -23,6 +26,9 @@ const successStatus: Record<(typeof operations)[number], number> = {
   create_match: 201,
   record_decision: 201,
   set_scoring_config: 201,
+  link_capability: 201,
+  unlink_capability: 200,
+  rescore: 200,
 };
 
 const errors = {
@@ -39,14 +45,28 @@ const errors = {
   REVISION_CONFLICT: 409,
   SCORING_CONFIG_STALE: 409,
   OFFERING_NOT_FOUND: 404,
+  LINK_NOT_FOUND: 404,
   INVALID_CAPACITY: 422,
 } as const;
 
+// Ranks the capacity states a linked offering can report. A capability is
+// verified through its best linked offering.
+const capacityRank: Record<(typeof capacityStates)[number], number> = {
+  FEASIBLE: 5,
+  UNVERIFIED: 4,
+  UNKNOWN_QUANTITY: 3,
+  INSUFFICIENT: 2,
+  NO_CAPACITY: 1,
+  NOT_REQUESTED: 0,
+};
+
 type Operation = (typeof operations)[number];
 type Result = { code: string } | { data: unknown };
+type CapacityState = (typeof capacityStates)[number];
+type Demand = { units: string; from: string; until: string };
 
-// Context returned by the guarded function for a proposed match. Only the
-// fields this route needs are typed here.
+// Context returned by the guarded function for a proposed match or a re-score.
+// Only the fields this route needs are typed here.
 type MatchContext = {
   signal: {
     id: string;
@@ -63,6 +83,7 @@ type MatchContext = {
     isActive: boolean;
   };
   evidenceCount: number;
+  linkedOfferings: string[];
   scoring: {
     version: number;
     evidenceBps: number;
@@ -71,13 +92,32 @@ type MatchContext = {
   };
 };
 
+// A current match as the list operation reports it, with the reasons it is stale.
+type ListedMatch = {
+  id: string;
+  targetKind: "OFFERING" | "CAPABILITY";
+  target: { id: string };
+  demand: {
+    requestedUnits: string;
+    windowStart: string;
+    windowEnd: string;
+  } | null;
+  stale: string[];
+};
+
 // Shape checks only; the guarded SQL function enforces tenant scope, field
 // rules, score bounds, duplicate detection and the audit trail.
 function parseOperation(body: unknown) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return;
   const { operation, ...payload } = body as Record<string, unknown>;
   if (!operations.includes(operation as Operation)) return;
-  for (const key of ["demandSignalId", "targetId", "matchId"]) {
+  for (const key of [
+    "demandSignalId",
+    "targetId",
+    "matchId",
+    "capabilityId",
+    "offeringId",
+  ]) {
     const value = payload[key];
     if (value !== undefined && (typeof value !== "string" || !uuid.test(value)))
       return;
@@ -168,6 +208,17 @@ export function registerDiscover(
           request.id,
         );
       }
+      if (input.operation === "rescore") {
+        const matchId = input.payload.matchId;
+        return rescoreMatches(
+          reply,
+          store,
+          session,
+          workspaceId,
+          typeof matchId === "string" ? matchId : undefined,
+          request.id,
+        );
+      }
       return run(
         reply,
         store,
@@ -232,34 +283,148 @@ async function run(
       payload,
       requestId,
     );
-    if (operation === "list" && "data" in result) {
-      const data = result.data as {
-        signals?: {
-          matches?: { feasibility?: { requirements?: Requirement[] } | null }[];
-        }[];
-      };
-      for (const signal of data.signals ?? []) {
-        for (const match of signal.matches ?? []) {
-          const capacity = match.feasibility?.requirements?.find(
-            (item) => item.key === "capacity.window",
-          );
-          const capacityState = !capacity
-            ? "NOT_REQUESTED"
-            : capacity.state === "DECLARED"
-              ? "UNVERIFIED"
-              : capacity.state === "UNKNOWN"
-                ? "NO_CAPACITY"
-                : capacity.satisfied
-                  ? "FEASIBLE"
-                  : "INSUFFICIENT";
-          Object.assign(match, { capacityState });
-        }
-      }
-    }
+    // The stored capacityState is authoritative; the list is not re-derived.
     return respond(reply, result, status);
   } catch {
     return reply.code(503).send({ code: "DISCOVER_SERVICE_UNAVAILABLE" });
   }
+}
+
+// Verified capacity for one offering over a requested quantity and UTC window.
+// The capacity plan function is the only source of these states.
+async function offeringCapacityState(
+  store: IdentityStore,
+  session: string,
+  workspaceId: string,
+  offeringId: string,
+  demand: Demand,
+): Promise<{ ok: true; state: CapacityState } | { ok: false; code: string }> {
+  const { rows } = await store.pool.query<{ result: Result }>(
+    "SELECT workspace_capacity_plan($1,$2::uuid,$3::uuid,$4::jsonb) AS result",
+    [
+      digest(session),
+      workspaceId,
+      offeringId,
+      JSON.stringify({
+        units: demand.units,
+        from: demand.from,
+        until: demand.until,
+      }),
+    ],
+  );
+  const plan = rows[0].result;
+  if ("code" in plan) return { ok: false, code: plan.code };
+  const quote = (plan.data as { quote?: { state?: string } }).quote;
+  if (!quote?.state || !capacityStates.includes(quote.state as CapacityState)) {
+    return { ok: false, code: "CAPACITY_SERVICE_UNAVAILABLE" };
+  }
+  return { ok: true, state: quote.state as CapacityState };
+}
+
+// An offering is checked directly. A capability is verified only through its
+// active linked offerings, taking the best state; with none, it has no capacity.
+async function targetCapacityState(
+  store: IdentityStore,
+  session: string,
+  workspaceId: string,
+  found: MatchContext,
+  demand: Demand,
+): Promise<{ ok: true; state: CapacityState } | { ok: false; code: string }> {
+  const offeringIds =
+    found.target.kind === "OFFERING"
+      ? [found.target.id]
+      : found.linkedOfferings;
+  let state: CapacityState = "NO_CAPACITY";
+  for (const offeringId of offeringIds) {
+    const outcome = await offeringCapacityState(
+      store,
+      session,
+      workspaceId,
+      offeringId,
+      demand,
+    );
+    if (!outcome.ok) return outcome;
+    if (capacityRank[outcome.state] > capacityRank[state])
+      state = outcome.state;
+  }
+  return { ok: true, state };
+}
+
+function capacityFailure(reply: Reply, code: string, status: number) {
+  return code === "CAPACITY_SERVICE_UNAVAILABLE"
+    ? reply.code(503).send({ code })
+    : respond(reply, { code }, status);
+}
+
+// Requested quantity and window are optional together. Returns null when no
+// demand was requested, or "INVALID" when only part of it or out of range.
+function parseDemand(
+  payload: Record<string, unknown>,
+): Demand | null | "INVALID" {
+  const { requestedUnits, windowStart, windowEnd } = payload;
+  if (
+    requestedUnits === undefined &&
+    windowStart === undefined &&
+    windowEnd === undefined
+  ) {
+    return null;
+  }
+  if (
+    typeof requestedUnits !== "string" ||
+    !/^(0|[1-9][0-9]{0,13})(\.[0-9]{1,6})?$/.test(requestedUnits) ||
+    Number(requestedUnits) <= 0 ||
+    typeof windowStart !== "string" ||
+    typeof windowEnd !== "string" ||
+    Number.isNaN(Date.parse(windowStart)) ||
+    Number.isNaN(Date.parse(windowEnd)) ||
+    Date.parse(windowEnd) <= Date.parse(windowStart) ||
+    Date.parse(windowEnd) - Date.parse(windowStart) > 366 * 86_400_000
+  ) {
+    return "INVALID";
+  }
+  return { units: requestedUnits, from: windowStart, until: windowEnd };
+}
+
+// Feasibility and fit are computed here once, for both a new match and a
+// re-score, from the facts the guarded context returned.
+function scoreMatch(
+  found: MatchContext,
+  capacityState: CapacityState | null,
+  now: Date,
+) {
+  const requirements: Requirement[] = [
+    {
+      key:
+        found.target.kind === "OFFERING"
+          ? "offering.active"
+          : "capability.active",
+      required: true,
+      state: "VERIFIED",
+      satisfied: found.target.isActive,
+    },
+  ];
+  if (capacityState !== null) {
+    requirements.push(capacityRequirement(capacityState));
+  }
+  const feasibility = evaluateFeasibility(requirements);
+  const inputs = {
+    evidenceCoverage: clamp01(found.evidenceCount / 3),
+    freshness: freshnessScore(found.signal.observedAt, now),
+    commercialFit: commercialFit(
+      `${found.signal.title} ${found.signal.summary}`,
+      `${found.target.name} ${found.target.category} ${found.target.description}`,
+    ),
+  };
+  const fitScore = scoreOpportunity({
+    ...inputs,
+    feasibility: feasibility.status,
+    weights: {
+      evidence: found.scoring.evidenceBps,
+      freshness: found.scoring.freshnessBps,
+      commercial: found.scoring.commercialBps,
+    },
+  });
+  return { requirements, feasibility, inputs, fitScore };
 }
 
 // The API is the only producer of fit scores and feasibility: it reads the
@@ -273,25 +438,8 @@ async function createMatch(
   requestId: string,
 ) {
   try {
-    const requestedUnits = payload.requestedUnits;
-    const windowStart = payload.windowStart;
-    const windowEnd = payload.windowEnd;
-    const hasCapacityInput =
-      requestedUnits !== undefined ||
-      windowStart !== undefined ||
-      windowEnd !== undefined;
-    if (
-      hasCapacityInput &&
-      (typeof requestedUnits !== "string" ||
-        !/^(0|[1-9][0-9]{0,13})(\.[0-9]{1,6})?$/.test(requestedUnits) ||
-        Number(requestedUnits) <= 0 ||
-        typeof windowStart !== "string" ||
-        typeof windowEnd !== "string" ||
-        Number.isNaN(Date.parse(windowStart)) ||
-        Number.isNaN(Date.parse(windowEnd)) ||
-        Date.parse(windowEnd) <= Date.parse(windowStart) ||
-        Date.parse(windowEnd) - Date.parse(windowStart) > 366 * 86_400_000)
-    ) {
+    const demand = parseDemand(payload);
+    if (demand === "INVALID") {
       return reply.code(422).send({ code: "INVALID_CAPACITY" });
     }
 
@@ -305,74 +453,21 @@ async function createMatch(
     );
     if ("code" in context) return respond(reply, context, 201);
     const found = context.data as MatchContext;
-    const now = new Date();
 
-    let capacityState: (typeof capacityStates)[number] = "NOT_REQUESTED";
-    if (hasCapacityInput) {
-      if (found.target.kind === "OFFERING") {
-        const { rows } = await store.pool.query<{ result: Result }>(
-          "SELECT workspace_capacity_plan($1,$2::uuid,$3::uuid,$4::jsonb) AS result",
-          [
-            digest(session),
-            workspaceId,
-            found.target.id,
-            JSON.stringify({
-              units: requestedUnits,
-              from: windowStart,
-              until: windowEnd,
-            }),
-          ],
-        );
-        const plan = rows[0].result;
-        if ("code" in plan) return respond(reply, plan, 201);
-        const quote = (plan.data as { quote?: { state?: string } }).quote;
-        if (
-          !quote?.state ||
-          !capacityStates.includes(
-            quote.state as (typeof capacityStates)[number],
-          )
-        ) {
-          return reply.code(503).send({ code: "CAPACITY_SERVICE_UNAVAILABLE" });
-        }
-        capacityState = quote.state as (typeof capacityStates)[number];
-      } else {
-        // A capability without linked offering windows cannot be treated as
-        // capacity-verified for a requested quantity and date range.
-        capacityState = "NO_CAPACITY";
-      }
+    let capacityState: CapacityState | null = null;
+    if (demand) {
+      const capacity = await targetCapacityState(
+        store,
+        session,
+        workspaceId,
+        found,
+        demand,
+      );
+      if (!capacity.ok) return capacityFailure(reply, capacity.code, 201);
+      capacityState = capacity.state;
     }
 
-    const requirements: Requirement[] = [
-      {
-        key:
-          found.target.kind === "OFFERING"
-            ? "offering.active"
-            : "capability.active",
-        required: true,
-        state: "VERIFIED",
-        satisfied: found.target.isActive,
-      },
-    ];
-    if (hasCapacityInput) requirements.push(capacityRequirement(capacityState));
-    const feasibility = evaluateFeasibility(requirements);
-    const inputs = {
-      evidenceCoverage: clamp01(found.evidenceCount / 3),
-      freshness: freshnessScore(found.signal.observedAt, now),
-      commercialFit: commercialFit(
-        `${found.signal.title} ${found.signal.summary}`,
-        `${found.target.name} ${found.target.category} ${found.target.description}`,
-      ),
-    };
-    const fitScore = scoreOpportunity({
-      ...inputs,
-      feasibility: feasibility.status,
-      weights: {
-        evidence: found.scoring.evidenceBps,
-        freshness: found.scoring.freshnessBps,
-        commercial: found.scoring.commercialBps,
-      },
-    });
-
+    const scored = scoreMatch(found, capacityState, new Date());
     const recorded = await call(
       store,
       session,
@@ -383,11 +478,17 @@ async function createMatch(
         targetKind: found.target.kind,
         targetId: found.target.id,
         scoringVersion: found.scoring.version,
-        fitScore,
-        feasibilityStatus: feasibility.status,
-        reasons: feasibility.reasons,
-        requirements,
-        inputs,
+        fitScore: scored.fitScore,
+        feasibilityStatus: scored.feasibility.status,
+        reasons: scored.feasibility.reasons,
+        requirements: scored.requirements,
+        inputs: scored.inputs,
+        // Stored only when a quantity and window were requested; a JSON
+        // undefined is dropped, so the function sees NULL.
+        requestedUnits: demand?.units,
+        windowStart: demand?.from,
+        windowEnd: demand?.until,
+        capacityState: capacityState ?? undefined,
       },
       requestId,
     );
@@ -396,9 +497,108 @@ async function createMatch(
       recorded.data &&
       typeof recorded.data === "object"
     ) {
-      return respond(reply, { data: { ...recorded.data, capacityState } }, 201);
+      return respond(
+        reply,
+        {
+          data: {
+            ...recorded.data,
+            capacityState: capacityState ?? "NOT_REQUESTED",
+          },
+        },
+        201,
+      );
     }
     return respond(reply, recorded, 201);
+  } catch {
+    return reply.code(503).send({ code: "DISCOVER_SERVICE_UNAVAILABLE" });
+  }
+}
+
+// Re-scores every current match whose basis is stale (or only the named match).
+// Each re-score appends an immutable revision; the guarded function rejects a
+// stale scoring version and any change to the match's requested demand.
+async function rescoreMatches(
+  reply: Reply,
+  store: IdentityStore,
+  session: string,
+  workspaceId: string,
+  matchId: string | undefined,
+  requestId: string,
+) {
+  try {
+    const listed = await call(store, session, workspaceId, "list", null, null);
+    if (!("data" in listed)) return respond(reply, listed, 200);
+    const signals = (
+      listed.data as {
+        signals: { id: string; matches: ListedMatch[] }[];
+      }
+    ).signals;
+    const stale = signals.flatMap((signal) =>
+      signal.matches
+        .filter(
+          (match) =>
+            match.stale.length > 0 && (!matchId || match.id === matchId),
+        )
+        .map((match) => ({ signalId: signal.id, match })),
+    );
+
+    let rescored = 0;
+    for (const { signalId, match } of stale) {
+      const context = await call(
+        store,
+        session,
+        workspaceId,
+        "context",
+        {
+          demandSignalId: signalId,
+          targetId: match.target.id,
+          targetKind: match.targetKind,
+          forRescore: true,
+        },
+        null,
+      );
+      if ("code" in context) return respond(reply, context, 200);
+      const found = context.data as MatchContext;
+
+      let capacityState: CapacityState | null = null;
+      if (match.demand) {
+        const capacity = await targetCapacityState(
+          store,
+          session,
+          workspaceId,
+          found,
+          {
+            units: match.demand.requestedUnits,
+            from: match.demand.windowStart,
+            until: match.demand.windowEnd,
+          },
+        );
+        if (!capacity.ok) return capacityFailure(reply, capacity.code, 200);
+        capacityState = capacity.state;
+      }
+
+      const scored = scoreMatch(found, capacityState, new Date());
+      const recorded = await call(
+        store,
+        session,
+        workspaceId,
+        "record_rescore",
+        {
+          matchId: match.id,
+          scoringVersion: found.scoring.version,
+          fitScore: scored.fitScore,
+          feasibilityStatus: scored.feasibility.status,
+          capacityState: capacityState ?? "NOT_REQUESTED",
+          reasons: scored.feasibility.reasons,
+          requirements: scored.requirements,
+          inputs: scored.inputs,
+        },
+        requestId,
+      );
+      if ("code" in recorded) return respond(reply, recorded, 200);
+      rescored += 1;
+    }
+    return reply.code(200).send({ data: { rescored } });
   } catch {
     return reply.code(503).send({ code: "DISCOVER_SERVICE_UNAVAILABLE" });
   }

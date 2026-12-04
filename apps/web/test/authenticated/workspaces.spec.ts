@@ -285,6 +285,9 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await expect(drawer.getByText("Lobby scale does not match")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
+  await expect(
+    page.getByRole("heading", { name: "Capability capacity links" }),
+  ).toBeVisible();
   await page.setViewportSize({ width: 360, height: 900 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     360,

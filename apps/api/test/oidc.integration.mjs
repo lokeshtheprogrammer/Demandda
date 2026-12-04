@@ -1561,6 +1561,116 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     { action: "discover.signal_created", n: 2 },
   ]);
 
+  // S3 capability capacity and re-scoring. A capability is verified only through
+  // its linked offerings, and each re-score appends an immutable revision.
+  const lobbyCapability = await twinRecords(
+    rotatedCookie,
+    signedIn.csrfToken,
+    "capability",
+    { operation: "create", name: "Lobby styling " + runSuffix },
+  );
+  assert.equal(lobbyCapability.statusCode, 201, lobbyCapability.payload);
+  const capabilityId = lobbyCapability.json().data.id;
+  const lobbyOfferingId = lobbyOffering.json().data.id;
+  const linkInput = {
+    operation: "link_capability",
+    capabilityId,
+    offeringId: lobbyOfferingId,
+  };
+  assert.equal(
+    (await discover(rotatedCookie, "forged-token", linkInput)).statusCode,
+    403,
+  );
+  assert.equal(
+    (await discover(secondCookie, secondSession.csrfToken, linkInput))
+      .statusCode,
+    404,
+  );
+  const linked = await discover(rotatedCookie, signedIn.csrfToken, linkInput);
+  assert.equal(linked.statusCode, 201, linked.payload);
+  assert.equal(
+    (await discover(rotatedCookie, signedIn.csrfToken, linkInput)).statusCode,
+    409,
+  );
+  assert.deepEqual(
+    (await discover(rotatedCookie))
+      .json()
+      .data.capabilityLinks.map((link) => [link.capabilityId, link.offeringId]),
+    [[capabilityId, lobbyOfferingId]],
+  );
+
+  const capabilityMatch = await discover(rotatedCookie, signedIn.csrfToken, {
+    operation: "create_match",
+    demandSignalId: timedSignal.json().data.id,
+    targetKind: "CAPABILITY",
+    targetId: capabilityId,
+    requestedUnits: "12.5",
+    windowStart: "2030-01-01T00:00:00.000Z",
+    windowEnd: "2030-01-02T00:00:00.000Z",
+  });
+  assert.equal(capabilityMatch.statusCode, 201, capabilityMatch.payload);
+  assert.equal(capabilityMatch.json().data.capacityState, "NO_CAPACITY");
+
+  const allMatches = async () =>
+    (await discover(rotatedCookie))
+      .json()
+      .data.signals.flatMap((signal) => signal.matches);
+  const storedCapability = (await allMatches()).find(
+    (item) => item.id === capabilityMatch.json().data.id,
+  );
+  assert.equal(Number(storedCapability.demand.requestedUnits), 12.5);
+  assert.deepEqual(storedCapability.stale, []);
+
+  const rescoreInput = { operation: "rescore" };
+  assert.equal(
+    (await discover(rotatedCookie, "forged-token", rescoreInput)).statusCode,
+    403,
+  );
+  const unchanged = await discover(
+    rotatedCookie,
+    signedIn.csrfToken,
+    rescoreInput,
+  );
+  assert.equal(unchanged.statusCode, 200, unchanged.payload);
+  assert.equal(unchanged.json().data.rescored, 0);
+
+  const weights = await discover(rotatedCookie, signedIn.csrfToken, {
+    operation: "set_scoring_config",
+    evidenceBps: 5000,
+    freshnessBps: 3000,
+    commercialBps: 2000,
+  });
+  assert.equal(weights.statusCode, 201, weights.payload);
+  const changed = (await allMatches()).filter((item) =>
+    item.stale.includes("SCORING_CONFIG_CHANGED"),
+  );
+  assert.equal(changed.length, 3);
+  const rescored = await discover(
+    rotatedCookie,
+    signedIn.csrfToken,
+    rescoreInput,
+  );
+  assert.equal(rescored.statusCode, 200, rescored.payload);
+  assert.equal(rescored.json().data.rescored, 3);
+  for (const item of await allMatches()) {
+    assert.deepEqual(item.stale, []);
+    assert.equal(item.rescoreCount, 1);
+  }
+  assert.equal(
+    (await discover(rotatedCookie, signedIn.csrfToken, rescoreInput)).json()
+      .data.rescored,
+    0,
+  );
+
+  const capabilityAudit = await admin.query(
+    "SELECT action, count(*)::int AS n FROM audit_event WHERE tenant_id = $1 AND action IN ('capability.offering_linked', 'discover.match_rescored') GROUP BY action ORDER BY action",
+    [workspaceId],
+  );
+  assert.deepEqual(capabilityAudit.rows, [
+    { action: "capability.offering_linked", n: 1 },
+    { action: "discover.match_rescored", n: 3 },
+  ]);
+
   // S5 engagement: auth, CSRF, validation, lead and draft creation, approval gate.
   const engagement = (cookie, csrf, payload) =>
     app.inject({

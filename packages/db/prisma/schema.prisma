@@ -98,6 +98,7 @@ model Tenant {
   profile      BusinessProfile?
 
   offerings BusinessOffering[]
+  capabilityOfferingLinks CapabilityOfferingLink[]
 
   capacityWindows OperationalCapacity[]
   capacityLinks   OfferingCapacityLink[]
@@ -397,6 +398,7 @@ model BusinessOffering {
   capacityLinks     OfferingCapacityLink[]
   capacityReservations CapacityReservation[]
   opportunityMatches   OpportunityMatch[]
+  capabilityLinks      CapabilityOfferingLink[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, sku])
@@ -482,6 +484,7 @@ model BusinessCapability {
   archivedAt        DateTime? @map("archived_at") @db.Timestamptz
   tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   opportunityMatches OpportunityMatch[]
+  offeringLinks      CapabilityOfferingLink[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -836,6 +839,10 @@ model OpportunityMatch {
   scoreInputs      Json     @map("score_inputs")
   fitScore         Int?     @map("fit_score")
   feasibilityStatus String  @map("feasibility_status") @db.VarChar(16)
+  requestedUnits   Decimal? @map("requested_units") @db.Decimal(20, 6)
+  windowStart      DateTime? @map("window_start") @db.Timestamptz
+  windowEnd        DateTime? @map("window_end") @db.Timestamptz
+  capacityState    String   @default("NOT_REQUESTED") @map("capacity_state") @db.VarChar(24)
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   signal           DemandSignal @relation(fields: [tenantId, demandSignalId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
@@ -849,6 +856,25 @@ model OpportunityMatch {
   @@unique([tenantId, demandSignalId, capabilityId])
   @@index([tenantId, demandSignalId], map: "opportunity_match_tenant_id_signal_idx")
   @@map("opportunity_match")
+}
+
+// Links a capability to the offerings that deliver it. Only active links to
+// active offerings count toward capacity verification.
+model CapabilityOfferingLink {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  capabilityId String    @map("capability_id") @db.Uuid
+  offeringId   String    @map("offering_id") @db.Uuid
+  actorId      String    @map("actor_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  archivedAt   DateTime? @map("archived_at") @db.Timestamptz
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  capability   BusinessCapability @relation(fields: [tenantId, capabilityId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  offering     BusinessOffering   @relation(fields: [tenantId, offeringId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, capabilityId], map: "capability_offering_link_tenant_capability_idx")
+  @@map("capability_offering_link")
 }
 
 model FeasibilityAssessment {

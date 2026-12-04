@@ -926,6 +926,215 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT discover_check;
 
+-- S3 demand windows, capability-to-offering links and re-scoring. Each re-score
+-- appends an immutable revision that records the basis it was scored against.
+SAVEPOINT discover_window_check;
+RESET ROLE;
+INSERT INTO identity_session (token_hash, user_id, expires_at)
+VALUES ('synthetic-window-session', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    offering_id text;
+    capability_id text;
+    signal_id text;
+    link_id text;
+    demand_match text;
+    capability_match text;
+    match_json jsonb;
+    tenant_a text := '20000000-0000-4000-8000-000000000001';
+    session_token text := 'synthetic-window-session';
+    unknown_offering text := '00000000-0000-4000-8000-000000000999';
+BEGIN
+    res := public.workspace_offerings(session_token, tenant_a::uuid,
+        '{"sku":"window-planter","name":"Window planter","description":"Planters for lobby refits","category":"Plants","unitCode":"plant","currency":"INR","priceMinMicro":"249000000","priceMaxMicro":"250100000","minOrder":"10"}'::jsonb, 'win-req-0');
+    offering_id := res->'data'->>'id';
+    IF offering_id IS NULL THEN RAISE EXCEPTION 'Offering fixture failed: %', res; END IF;
+
+    res := public.workspace_business_twin(session_token, tenant_a::uuid, 'capability', 'create',
+        '{"name":"Lobby styling","category":"Design"}'::jsonb, 'win-req-1');
+    capability_id := res->'data'->>'id';
+    IF capability_id IS NULL THEN RAISE EXCEPTION 'Capability fixture failed: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'create_signal',
+        '{"sourceKind":"RFQ","title":"Lobby refit tender","summary":"Lobby styling and planters for a hotel refit","observedAt":"2026-12-01T00:00:00Z"}'::jsonb, 'win-req-2');
+    signal_id := res->'data'->>'id';
+    IF signal_id IS NULL THEN RAISE EXCEPTION 'Signal fixture failed: %', res; END IF;
+
+    -- Demand is a unit count and a window together, or not at all.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_match',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id,
+          'scoringVersion', 0, 'fitScore', NULL, 'feasibilityStatus', 'INFEASIBLE', 'reasons', '["capacity.window: no capacity"]'::jsonb,
+          'requirements', '[]'::jsonb, 'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb,
+          'requestedUnits', '10', 'capacityState', 'NO_CAPACITY'), 'win-req-3');
+    IF res->>'code' <> 'INVALID_DISCOVER' THEN RAISE EXCEPTION 'Units without a window accepted: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_match',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id,
+          'scoringVersion', 0, 'fitScore', NULL, 'feasibilityStatus', 'INFEASIBLE', 'reasons', '["capacity.window: no capacity"]'::jsonb,
+          'requirements', '[]'::jsonb, 'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb,
+          'requestedUnits', '10', 'windowStart', '2026-12-10T00:00:00Z', 'windowEnd', '2026-12-20T00:00:00Z',
+          'capacityState', 'NO_CAPACITY'), 'win-req-4');
+    demand_match := res->'data'->>'id';
+    IF demand_match IS NULL THEN RAISE EXCEPTION 'Demand match rejected: %', res; END IF;
+
+    -- A capacity state without a requested quantity is refused for a capability.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_match',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'CAPABILITY', 'targetId', capability_id,
+          'scoringVersion', 0, 'fitScore', NULL, 'feasibilityStatus', 'INFEASIBLE', 'reasons', '[]'::jsonb,
+          'requirements', '[]'::jsonb, 'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb,
+          'capacityState', 'FEASIBLE'), 'win-req-5');
+    IF res->>'code' <> 'INVALID_DISCOVER' THEN RAISE EXCEPTION 'Capacity state without demand accepted: %', res; END IF;
+
+    -- Stored demand is listed with its UTC window and capacity state.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'list');
+    SELECT m INTO match_json FROM jsonb_array_elements(res->'data'->'signals') sg, jsonb_array_elements(sg->'matches') m
+    WHERE m->>'id' = demand_match;
+    IF match_json IS NULL
+       OR (match_json->'demand'->>'requestedUnits')::numeric <> 10
+       OR match_json->>'capacityState' <> 'NO_CAPACITY'
+       OR match_json->'demand'->>'windowEnd' IS NULL
+       OR match_json->'stale' <> '[]'::jsonb THEN
+        RAISE EXCEPTION 'Demand window not stored or listed: %', match_json;
+    END IF;
+
+    -- Capability-to-offering links: only active offerings, one active link per pair.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'link_capability',
+        jsonb_build_object('capabilityId', capability_id, 'offeringId', unknown_offering), 'win-req-6');
+    IF res->>'code' <> 'OFFERING_NOT_FOUND' THEN RAISE EXCEPTION 'Unknown offering linked: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'link_capability',
+        jsonb_build_object('capabilityId', capability_id, 'offeringId', offering_id), 'win-req-7');
+    link_id := res->'data'->>'id';
+    IF link_id IS NULL THEN RAISE EXCEPTION 'Link not recorded: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'link_capability',
+        jsonb_build_object('capabilityId', capability_id, 'offeringId', offering_id), 'win-req-8');
+    IF res->>'code' <> 'DISCOVER_EXISTS' THEN RAISE EXCEPTION 'Duplicate active link accepted: %', res; END IF;
+
+    -- The capability context carries its linked offerings; they are what verifies it.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'context',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'CAPABILITY', 'targetId', capability_id));
+    IF NOT (res->'data'->'linkedOfferings' @> jsonb_build_array(offering_id)) THEN
+        RAISE EXCEPTION 'Linked offering missing from capability context: %', res;
+    END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_match',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'CAPABILITY', 'targetId', capability_id,
+          'scoringVersion', 0, 'fitScore', NULL, 'feasibilityStatus', 'INFEASIBLE', 'reasons', '[]'::jsonb,
+          'requirements', '[]'::jsonb, 'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb), 'win-req-9');
+    capability_match := res->'data'->>'id';
+    IF capability_match IS NULL THEN RAISE EXCEPTION 'Capability match rejected: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'unlink_capability',
+        jsonb_build_object('capabilityId', capability_id, 'offeringId', offering_id), 'win-req-10');
+    IF res->'data'->>'id' IS NULL THEN RAISE EXCEPTION 'Unlink not recorded: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'unlink_capability',
+        jsonb_build_object('capabilityId', capability_id, 'offeringId', offering_id), 'win-req-11');
+    IF res->>'code' <> 'LINK_NOT_FOUND' THEN RAISE EXCEPTION 'Unlink of an unlinked pair accepted: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'context',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'CAPABILITY', 'targetId', capability_id));
+    IF res->'data'->'linkedOfferings' <> '[]'::jsonb THEN RAISE EXCEPTION 'Unlinked offering still verifies the capability: %', res; END IF;
+
+    -- A link can be re-created after it was archived.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'link_capability',
+        jsonb_build_object('capabilityId', capability_id, 'offeringId', offering_id), 'win-req-12');
+    IF res->'data'->>'id' IS NULL THEN RAISE EXCEPTION 'Re-link after unlink refused: %', res; END IF;
+
+    -- Nothing is stale until the basis changes.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'list');
+    SELECT m INTO match_json FROM jsonb_array_elements(res->'data'->'signals') sg, jsonb_array_elements(sg->'matches') m
+    WHERE m->>'id' = demand_match;
+    IF match_json->'stale' <> '[]'::jsonb OR (match_json->>'rescoreCount')::int <> 0 THEN
+        RAISE EXCEPTION 'Fresh match reported stale: %', match_json;
+    END IF;
+
+    -- A new scoring version makes both matches stale.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'set_scoring_config',
+        '{"evidenceBps":5000,"freshnessBps":3000,"commercialBps":2000}'::jsonb, 'win-req-13');
+    IF (res->'data'->>'version')::int <> 1 THEN RAISE EXCEPTION 'Scoring version not created: %', res; END IF;
+
+    -- A revised signal makes both matches stale too.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'revise_signal',
+        jsonb_build_object('demandSignalId', signal_id, 'expectedRevision', 1, 'title', 'Lobby refit tender 2',
+          'summary', 'Revised lobby scope', 'observedAt', '2026-12-01T00:00:00Z'), 'win-req-14');
+    IF (res->'data'->>'revision')::int <> 2 THEN RAISE EXCEPTION 'Signal not revised: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'list');
+    SELECT m INTO match_json FROM jsonb_array_elements(res->'data'->'signals') sg, jsonb_array_elements(sg->'matches') m
+    WHERE m->>'id' = demand_match;
+    IF NOT (match_json->'stale' @> '["SCORING_CONFIG_CHANGED","SIGNAL_REVISED"]') THEN
+        RAISE EXCEPTION 'Changed basis not reported stale: %', match_json;
+    END IF;
+
+    -- A re-score against an old scoring version is refused.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_rescore',
+        jsonb_build_object('matchId', demand_match, 'scoringVersion', 0, 'feasibilityStatus', 'INFEASIBLE',
+          'capacityState', 'NO_CAPACITY', 'fitScore', NULL, 'reasons', '[]'::jsonb, 'requirements', '[]'::jsonb,
+          'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb), 'win-req-15');
+    IF res->>'code' <> 'SCORING_CONFIG_STALE' THEN RAISE EXCEPTION 'Stale scoring version re-scored: %', res; END IF;
+
+    -- Demand is fixed at recording; a re-score cannot drop it.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_rescore',
+        jsonb_build_object('matchId', demand_match, 'scoringVersion', 1, 'feasibilityStatus', 'INFEASIBLE',
+          'capacityState', 'NOT_REQUESTED', 'fitScore', NULL, 'reasons', '[]'::jsonb, 'requirements', '[]'::jsonb,
+          'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb), 'win-req-16');
+    IF res->>'code' <> 'INVALID_DISCOVER' THEN RAISE EXCEPTION 'Re-score dropped the requested demand: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_rescore',
+        jsonb_build_object('matchId', demand_match, 'scoringVersion', 1, 'feasibilityStatus', 'INFEASIBLE',
+          'capacityState', 'NO_CAPACITY', 'fitScore', NULL, 'reasons', '["capacity.window: no capacity"]'::jsonb,
+          'requirements', '[]'::jsonb, 'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb), 'win-req-17');
+    IF (res->'data'->>'revision')::int <> 2 THEN RAISE EXCEPTION 'Current re-score not appended: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_rescore',
+        jsonb_build_object('matchId', capability_match, 'scoringVersion', 1, 'feasibilityStatus', 'INFEASIBLE',
+          'capacityState', 'NOT_REQUESTED', 'fitScore', NULL, 'reasons', '[]'::jsonb, 'requirements', '[]'::jsonb,
+          'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb), 'win-req-18');
+    IF (res->'data'->>'revision')::int <> 2 THEN RAISE EXCEPTION 'Capability re-score not appended: %', res; END IF;
+
+    -- The re-scored match is fresh again, with one re-score in its history.
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'list');
+    SELECT m INTO match_json FROM jsonb_array_elements(res->'data'->'signals') sg, jsonb_array_elements(sg->'matches') m
+    WHERE m->>'id' = demand_match;
+    IF match_json->'stale' <> '[]'::jsonb OR (match_json->>'rescoreCount')::int <> 1 OR match_json->>'scoredAt' IS NULL THEN
+        RAISE EXCEPTION 'Re-scored match still stale or history missing: %', match_json;
+    END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+DECLARE
+    tenant_a text := '20000000-0000-4000-8000-000000000001';
+BEGIN
+    -- Score history is append-only, even for the table owner.
+    BEGIN
+        UPDATE opportunity_score_revision SET reasons = '[]'::jsonb WHERE tenant_id = tenant_a::uuid;
+        RAISE EXCEPTION 'Score history accepted an UPDATE';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        DELETE FROM opportunity_score_revision WHERE tenant_id = tenant_a::uuid;
+        RAISE EXCEPTION 'Score history accepted a DELETE';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+
+    -- Two first revisions (one per match) and two re-scores; refused attempts write nothing.
+    IF (SELECT count(*) FROM opportunity_score_revision WHERE tenant_id = tenant_a::uuid) <> 4 THEN
+        RAISE EXCEPTION 'Expected four score revisions for two matches with two re-scores';
+    END IF;
+    IF (SELECT count(*) FROM audit_event WHERE tenant_id = tenant_a::uuid AND action = 'capability.offering_linked') <> 2
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = tenant_a::uuid AND action = 'capability.offering_unlinked') <> 1
+       OR (SELECT count(*) FROM audit_event WHERE tenant_id = tenant_a::uuid AND action = 'discover.match_rescored') <> 2 THEN
+        RAISE EXCEPTION 'Unexpected link or re-score audit trail';
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT discover_window_check;
+
 SAVEPOINT ai_check;
 RESET ROLE;
 INSERT INTO identity_session (token_hash, user_id, expires_at)

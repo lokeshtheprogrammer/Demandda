@@ -120,6 +120,8 @@ model Tenant {
   agentTasks           AgentTask[]
   budgetLedgers        BudgetLedger[]
   scheduleOccurrences  ScheduleOccurrence[]
+  agentMessages        AgentMessage[]
+  agentProposals       AgentProposal[]
   budgetAlerts         BudgetAlert[]
   recurringSchedules   RecurringSchedule[]
   evidenceRecords      EvidenceRecord[]
@@ -251,6 +253,9 @@ model TenantMember {
   issuedInvitations TenantInvitation[]
 
   dataRequests DataRequest[]
+  agentMessages AgentMessage[]
+  proposedAgentProposals AgentProposal[] @relation("ProposalProposer")
+  decidedAgentProposals AgentProposal[] @relation("ProposalDecider")
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -1048,6 +1053,44 @@ model ScheduleOccurrence {
   @@unique([tenantId, scheduleId, occurrenceAt])
   @@unique([tenantId, agentRunId])
   @@map("schedule_occurrence")
+}
+
+model AgentMessage {
+  id         String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String         @map("tenant_id") @db.Uuid
+  authorId   String         @map("author_id") @db.Uuid
+  inputTrust String         @map("input_trust") @db.VarChar(24)
+  body       String         @db.VarChar(2000)
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  tenant     Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  author     TenantMember   @relation(fields: [tenantId, authorId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  proposals  AgentProposal[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, createdAt], map: "agent_message_tenant_id_created_idx")
+  @@map("agent_message")
+}
+
+model AgentProposal {
+  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String        @map("tenant_id") @db.Uuid
+  messageId  String        @map("message_id") @db.Uuid
+  proposerId String        @map("proposer_id") @db.Uuid
+  kind       String        @db.VarChar(16)
+  inputTrust String        @map("input_trust") @db.VarChar(24)
+  payload    Json          @db.JsonB
+  status     String        @default("PENDING_APPROVAL") @db.VarChar(20)
+  decidedBy  String?       @map("decided_by") @db.Uuid
+  decidedAt  DateTime?     @map("decided_at") @db.Timestamptz
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  tenant     Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  message    AgentMessage  @relation(fields: [tenantId, messageId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  proposer   TenantMember  @relation("ProposalProposer", fields: [tenantId, proposerId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  decider    TenantMember? @relation("ProposalDecider", fields: [tenantId, decidedBy], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, messageId], map: "agent_proposal_tenant_id_message_idx")
+  @@map("agent_proposal")
 }
 
 model DataRequest {

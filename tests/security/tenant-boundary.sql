@@ -1880,4 +1880,77 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT schedule_occurrence_check;
 
+SAVEPOINT chat_check;
+RESET ROLE;
+INSERT INTO identity_session (token_hash, user_id, expires_at) VALUES
+  ('synthetic-chat-proposer', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour'),
+  ('synthetic-chat-reviewer', '10000000-0000-4000-8000-000000000002', now() + interval '1 hour');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    msg_id text;
+    proposal_id text;
+    tenant_a uuid := '20000000-0000-4000-8000-000000000001';
+    proposer text := 'synthetic-chat-proposer';
+    reviewer text := 'synthetic-chat-reviewer';
+BEGIN
+    -- An empty message is refused; a real one is stored as a trusted member message.
+    res := public.workspace_chat(proposer, tenant_a, 'post_message', '{"body":"   "}'::jsonb, 'chat-req-1');
+    IF res->>'code' <> 'INVALID_AI' THEN RAISE EXCEPTION 'Empty chat message accepted: %', res; END IF;
+    res := public.workspace_chat(proposer, tenant_a, 'post_message', '{"body":"Find nursery RFQs this week"}'::jsonb, 'chat-req-2');
+    msg_id := res->'data'->>'id';
+    IF msg_id IS NULL THEN RAISE EXCEPTION 'Chat message not stored: %', res; END IF;
+
+    -- A typed proposal is created pending approval, never executed.
+    res := public.workspace_chat(proposer, tenant_a, 'propose',
+        jsonb_build_object('messageId', msg_id, 'kind', 'CREATE_GOAL',
+          'payload', '{"title":"Nursery RFQ follow-up","objective":"Score inbound RFQs"}'::jsonb), 'chat-req-3');
+    proposal_id := res->'data'->>'id';
+    IF res->'data'->>'status' IS DISTINCT FROM 'PENDING_APPROVAL' THEN RAISE EXCEPTION 'Proposal not pending: %', res; END IF;
+
+    -- The proposer cannot approve their own proposal.
+    res := public.workspace_chat(proposer, tenant_a, 'decide',
+        jsonb_build_object('proposalId', proposal_id, 'decision', 'APPROVE'), 'chat-req-4');
+    IF res->>'code' IS DISTINCT FROM 'SELF_APPROVAL_FORBIDDEN' THEN RAISE EXCEPTION 'Self-approval accepted: %', res; END IF;
+
+    -- A different owner approves once; a second decision is refused.
+    res := public.workspace_chat(reviewer, tenant_a, 'decide',
+        jsonb_build_object('proposalId', proposal_id, 'decision', 'APPROVE'), 'chat-req-5');
+    IF res->'data'->>'status' IS DISTINCT FROM 'APPROVED' THEN RAISE EXCEPTION 'Reviewer approval failed: %', res; END IF;
+    res := public.workspace_chat(reviewer, tenant_a, 'decide',
+        jsonb_build_object('proposalId', proposal_id, 'decision', 'REJECT'), 'chat-req-6');
+    IF res->>'code' IS DISTINCT FROM 'PROPOSAL_ALREADY_DECIDED' THEN RAISE EXCEPTION 'Decided proposal re-decided: %', res; END IF;
+
+    -- Malformed or unknown inputs are refused without writes.
+    res := public.workspace_chat(proposer, tenant_a, 'propose',
+        jsonb_build_object('messageId', msg_id, 'kind', 'CREATE_GOAL',
+          'payload', '{"title":"x"}'::jsonb), 'chat-req-7');
+    IF res->>'code' IS DISTINCT FROM 'INVALID_AI' THEN RAISE EXCEPTION 'Short proposal title accepted: %', res; END IF;
+    res := public.workspace_chat(proposer, tenant_a, 'propose',
+        jsonb_build_object('messageId', '90000000-0000-4000-8000-000000000009', 'kind', 'CREATE_GOAL',
+          'payload', '{"title":"Unknown message"}'::jsonb), 'chat-req-8');
+    IF res->>'code' IS DISTINCT FROM 'MESSAGE_NOT_FOUND' THEN RAISE EXCEPTION 'Unknown message proposed: %', res; END IF;
+    res := public.workspace_chat(proposer, tenant_a, 'propose',
+        jsonb_build_object('messageId', msg_id, 'kind', 'ARCHIVE_GOAL',
+          'payload', '{"goalId":"90000000-0000-4000-8000-000000000009"}'::jsonb), 'chat-req-9');
+    IF res->>'code' IS DISTINCT FROM 'GOAL_NOT_FOUND' THEN RAISE EXCEPTION 'Unknown goal archive proposed: %', res; END IF;
+
+    -- The transcript shows the message with its decided proposal.
+    res := public.workspace_chat(proposer, tenant_a, 'list_chat', null, null);
+    IF jsonb_array_length(res->'data'->'messages') < 1 THEN RAISE EXCEPTION 'Transcript empty: %', res; END IF;
+END $$;
+
+-- The table itself refuses a second transition, even for the table owner.
+RESET ROLE;
+DO $$
+BEGIN
+    UPDATE public.agent_proposal SET status = 'REJECTED', decided_by = NULL, decided_at = NULL
+    WHERE status = 'APPROVED' AND tenant_id = '20000000-0000-4000-8000-000000000001';
+    RAISE EXCEPTION 'Approved proposal transitioned again';
+EXCEPTION WHEN insufficient_privilege THEN NULL;
+END $$;
+ROLLBACK TO SAVEPOINT chat_check;
+
 ROLLBACK;

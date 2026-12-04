@@ -1882,6 +1882,11 @@ ROLLBACK TO SAVEPOINT schedule_occurrence_check;
 
 SAVEPOINT chat_check;
 RESET ROLE;
+-- The owner_transfer savepoint rolls back the second user, so this block creates it.
+INSERT INTO user_account (id, oidc_issuer, oidc_subject)
+VALUES ('10000000-0000-4000-8000-000000000002', 'https://identity.example.invalid', 'synthetic-chat-reviewer');
+INSERT INTO tenant_member (tenant_id, user_id, role, status)
+VALUES ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002', 'OWNER', 'ACTIVE');
 INSERT INTO identity_session (token_hash, user_id, expires_at) VALUES
   ('synthetic-chat-proposer', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour'),
   ('synthetic-chat-reviewer', '10000000-0000-4000-8000-000000000002', now() + interval '1 hour');

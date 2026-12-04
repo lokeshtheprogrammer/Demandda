@@ -112,6 +112,7 @@ model Tenant {
   demandSignalRevisions DemandSignalRevision[]
   scoringConfigs       ScoringConfig[]
   opportunityMatches   OpportunityMatch[]
+  opportunityScoreRevisions OpportunityScoreRevision[]
   feasibilityAssessments FeasibilityAssessment[]
   opportunityDecisions OpportunityDecision[]
   goals                Goal[]
@@ -850,12 +851,41 @@ model OpportunityMatch {
   capability       BusinessCapability? @relation(fields: [tenantId, capabilityId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
   feasibility      FeasibilityAssessment?
   decisions        OpportunityDecision[]
+  scoreRevisions   OpportunityScoreRevision[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, demandSignalId, offeringId])
   @@unique([tenantId, demandSignalId, capabilityId])
   @@index([tenantId, demandSignalId], map: "opportunity_match_tenant_id_signal_idx")
   @@map("opportunity_match")
+}
+
+// Append-only scoring history. Rows are written by the rescore operation and
+// are never updated or deleted (enforced by database triggers).
+model OpportunityScoreRevision {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  opportunityMatchId String   @map("opportunity_match_id") @db.Uuid
+  revision           Int
+  scoringVersion     Int      @map("scoring_version")
+  signalRevision     Int      @map("signal_revision")
+  targetBasis        String   @map("target_basis") @db.VarChar(64)
+  evidenceCount      Int      @map("evidence_count")
+  capacityState      String   @map("capacity_state") @db.VarChar(24)
+  fitScore           Int?     @map("fit_score")
+  feasibilityStatus  String   @map("feasibility_status") @db.VarChar(16)
+  reasons            Json     @default("[]")
+  requirements       Json     @default("[]")
+  scoreInputs        Json     @map("score_inputs")
+  actorId            String   @map("actor_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
+  tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  match              OpportunityMatch @relation(fields: [tenantId, opportunityMatchId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, opportunityMatchId, revision])
+  @@index([tenantId, opportunityMatchId], map: "opportunity_score_revision_tenant_match_idx")
+  @@map("opportunity_score_revision")
 }
 
 // Links a capability to the offerings that deliver it. Only active links to

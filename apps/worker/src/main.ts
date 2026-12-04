@@ -50,6 +50,21 @@ const handlers = buildHandlers({
       fenceToken: number,
     ): Promise<GateDecision>;
   },
+  dueSchedules: workerPool
+    ? async (limit: number) => {
+        const result = await workerPool.query(
+          "SELECT due_tenant_id::text AS tenant_id, due_goal_id::text AS goal_id, due_cadence AS cadence, due_next_run_at::text AS next_run_at, due_fence_token::text AS fence_token FROM public.worker_due_schedules($1::integer)",
+          [limit],
+        );
+        return result.rows.map((row) => ({
+          tenantId: row.tenant_id as string,
+          goalId: row.goal_id as string,
+          cadence: row.cadence as string,
+          nextRunAt: row.next_run_at as string,
+          fenceToken: Number(row.fence_token),
+        }));
+      }
+    : undefined,
   runOutbox: async () => {
     if (!workerDb || !adapter.enabled) return;
     await runOutboxCycle({

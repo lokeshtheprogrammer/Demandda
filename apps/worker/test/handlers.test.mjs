@@ -122,6 +122,40 @@ test("a run-bearing job without a fence token is rejected as unrecoverable", asy
   );
 });
 
+test("the scheduler reports due schedules and asks for at most 25 per tick", async () => {
+  const logged = [];
+  const asked = [];
+  const handlers = buildHandlers({
+    gates: {
+      tenant: async () => ({ allowed: true }),
+      run: async () => ({ allowed: true }),
+    },
+    runOutbox: async () => {},
+    dueSchedules: async (limit) => {
+      asked.push(limit);
+      return [
+        {
+          tenantId: tenant,
+          goalId: run,
+          cadence: "DAILY",
+          nextRunAt: "2026-12-04T00:00:00Z",
+          fenceToken: 1,
+        },
+      ];
+    },
+    log: (event) => logged.push(event),
+  });
+  await handlers.scheduler(job("scheduler", { tenantId: tenant }));
+  assert.deepEqual(asked, [25]);
+  assert.deepEqual(logged, [{ event: "scheduler_due_found", count: 1 }]);
+});
+
+test("the scheduler is an idle logged no-op without a due-schedule source", async () => {
+  const d = deps({ allowed: true });
+  await d.handlers.scheduler(job("scheduler", { tenantId: tenant }));
+  assert.equal(d.logged[0].reason, "NO_DUE_SOURCE");
+});
+
 test("a paused tenant does not run maintenance or scheduling work", async () => {
   const d = deps({ allowed: false, code: "DISPATCH_PAUSED" });
   await d.handlers.maintenance(job("maintenance", { tenantId: tenant }));

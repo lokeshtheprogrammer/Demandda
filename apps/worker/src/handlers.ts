@@ -14,7 +14,18 @@ export type HandlerDeps = {
   };
   // One outbox claim and reconcile cycle through the engagement worker role.
   runOutbox: () => Promise<void>;
+  // Due recurring schedules, already filtered through the tenant gate by the
+  // guarded worker_due_schedules function. Absent when the worker DB is not set.
+  dueSchedules?: (limit: number) => Promise<DueSchedule[]>;
   log: (event: Record<string, unknown>) => void;
+};
+
+export type DueSchedule = {
+  tenantId: string;
+  goalId: string;
+  cadence: string;
+  nextRunAt: string;
+  fenceToken: number;
 };
 
 // Each queue checks the tenant gate before any work, and run-bearing jobs also
@@ -71,9 +82,13 @@ export function buildHandlers(deps: HandlerDeps): Handlers {
     ingestion: runBearing("ingestion"),
     scheduler: async ({ payload }) => {
       if (await refusedBy("scheduler", payload)) return;
-      // Schedule enumeration needs a worker-scoped due-schedule source, which is
-      // not defined yet, so a tick does nothing and says so.
-      deps.log({ event: "scheduler_tick_idle", reason: "NO_DUE_SOURCE" });
+      if (!deps.dueSchedules) {
+        deps.log({ event: "scheduler_tick_idle", reason: "NO_DUE_SOURCE" });
+        return;
+      }
+      // Occurrence enqueueing is not built yet, so a tick only reports what is due.
+      const due = await deps.dueSchedules(25);
+      deps.log({ event: "scheduler_due_found", count: due.length });
     },
     maintenance: async ({ payload }) => {
       if (await refusedBy("maintenance", payload)) return;

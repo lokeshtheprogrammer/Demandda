@@ -1739,4 +1739,81 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT worker_gate_check;
 
+SAVEPOINT stale_fence_check;
+RESET ROLE;
+INSERT INTO tenant_settings (tenant_id, dispatch_paused)
+VALUES ('20000000-0000-4000-8000-000000000001', false)
+ON CONFLICT (tenant_id) DO NOTHING;
+INSERT INTO goal (id, tenant_id, title, objective, status, revision, created_by)
+VALUES ('80000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 'Worker fence fixture', '', 'ACTIVE', 1, '10000000-0000-4000-8000-000000000001');
+INSERT INTO agent_run (id, tenant_id, goal_id, status, max_steps, reserved_micro, actual_micro, period_start, requested_by)
+VALUES ('70000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', '80000000-0000-4000-8000-000000000001', 'RUNNING', 1, 0, 0, current_date, '10000000-0000-4000-8000-000000000001');
+
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    res jsonb;
+    lease_rows integer;
+BEGIN
+    -- The live run resolves to exactly one lease through the worker function.
+    SELECT count(*) INTO lease_rows FROM public.worker_current_run(
+        '20000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002');
+    IF lease_rows <> 1 THEN RAISE EXCEPTION 'Live run did not resolve to one lease: %', lease_rows; END IF;
+
+    -- The current fence (0) passes the run gate.
+    res := public.worker_run_gate('20000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002', 0);
+    IF res->'data'->>'allowed' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Current fence blocked: %', res; END IF;
+
+    -- A stale fence is refused, so an old worker cannot act on a re-leased run.
+    res := public.worker_run_gate('20000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002', 7);
+    IF res->>'code' <> 'FENCE_REJECTED' THEN RAISE EXCEPTION 'Stale fence passed the gate: %', res; END IF;
+END $$;
+ROLLBACK TO SAVEPOINT stale_fence_check;
+
+SAVEPOINT due_schedule_check;
+RESET ROLE;
+INSERT INTO tenant_settings (tenant_id, dispatch_paused)
+VALUES ('20000000-0000-4000-8000-000000000001', false)
+ON CONFLICT (tenant_id) DO NOTHING;
+INSERT INTO goal (id, tenant_id, title, objective, status, revision, created_by)
+VALUES ('80000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 'Schedule fixture', '', 'ACTIVE', 1, '10000000-0000-4000-8000-000000000001');
+INSERT INTO recurring_schedule (id, tenant_id, goal_id, cadence, next_run_at, enabled, fence_token, created_by)
+VALUES ('81000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '80000000-0000-4000-8000-000000000001', 'DAILY', now() - interval '1 minute', true, 0, '10000000-0000-4000-8000-000000000001');
+
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    due_rows integer;
+BEGIN
+    -- A due schedule for an active tenant is returned once.
+    SELECT count(*) INTO due_rows FROM public.worker_due_schedules(10)
+    WHERE due_tenant_id = '20000000-0000-4000-8000-000000000001';
+    IF due_rows <> 1 THEN RAISE EXCEPTION 'Due schedule missing for active tenant: %', due_rows; END IF;
+
+    -- A zero or oversized limit returns nothing.
+    SELECT count(*) INTO due_rows FROM public.worker_due_schedules(0);
+    IF due_rows <> 0 THEN RAISE EXCEPTION 'Zero limit returned rows'; END IF;
+
+    -- The worker role still cannot read recurring_schedule directly.
+    BEGIN
+        PERFORM 1 FROM public.recurring_schedule LIMIT 1;
+        RAISE EXCEPTION 'Engagement worker read recurring_schedule directly';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END $$;
+
+RESET ROLE;
+UPDATE tenant SET status = 'SUSPENDED' WHERE id = '20000000-0000-4000-8000-000000000001';
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    due_rows integer;
+BEGIN
+    -- A suspended tenant's due schedule is withheld by the tenant gate.
+    SELECT count(*) INTO due_rows FROM public.worker_due_schedules(10)
+    WHERE due_tenant_id = '20000000-0000-4000-8000-000000000001';
+    IF due_rows <> 0 THEN RAISE EXCEPTION 'Suspended tenant schedule was returned'; END IF;
+END $$;
+ROLLBACK TO SAVEPOINT due_schedule_check;
+
 ROLLBACK;

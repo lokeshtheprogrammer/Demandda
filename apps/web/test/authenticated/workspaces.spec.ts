@@ -382,6 +382,31 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     "above the remaining monthly budget",
   );
   await expect(page.getByText(/^Refused: over budget for /)).toBeVisible();
+
+  // Chat: a member posts a message and proposes a goal, which stays pending.
+  // The proposer cannot approve it, and the refusal is shown in the page.
+  await expect(
+    page.getByRole("heading", { name: "Assistant chat" }),
+  ).toBeVisible();
+  const message = "Prioritise the EU pilot " + fixture;
+  await page.getByLabel("Message", { exact: true }).fill(message);
+  await page
+    .getByRole("checkbox", { name: "Propose a goal from this message" })
+    .check();
+  await page.getByLabel("Proposed goal title").fill("EU pilot " + fixture);
+  await page.getByLabel("Proposed goal objective").fill("Run the pilot");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Proposal sent for approval." }),
+  ).toBeVisible();
+  const transcript = page.getByRole("list", { name: "Chat transcript" });
+  await expect(transcript).toContainText(message);
+  await expect(transcript).toContainText("Pending approval");
+  await page.getByRole("button", { name: "Approve proposal" }).click();
+  await expect(page.locator(".assistant-error")).toContainText(
+    "cannot decide a proposal you made",
+  );
+  await expect(transcript).toContainText("Pending approval");
   await checkResponsive(page);
   await page.getByRole("link", { name: "Workspace", exact: true }).click();
   await page.getByRole("link", { name: "Engagement", exact: true }).click();

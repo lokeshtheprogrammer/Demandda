@@ -49,6 +49,25 @@ export type AiData = {
   tools: AiTool[];
 };
 
+export type ChatProposal = {
+  id: string;
+  kind: "CREATE_GOAL" | "ARCHIVE_GOAL";
+  status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
+  payload: { title?: string; objective?: string; goalId?: string };
+  inputTrust: string;
+  proposerId: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+};
+
+export type ChatMessage = {
+  id: string;
+  inputTrust: string;
+  body: string;
+  createdAt: string;
+  proposals: ChatProposal[];
+};
+
 type Props = {
   id: string;
   csrf: string;
@@ -72,6 +91,9 @@ const errorMessages: Record<string, string> = {
   SCHEDULE_LIMIT_REACHED: "This workspace has reached its schedule limit.",
   AI_CONFLICT:
     "The change conflicted with another update. Refresh and try again.",
+  SELF_APPROVAL_FORBIDDEN:
+    "You cannot decide a proposal you made. Another owner, admin or reviewer must decide.",
+  PROPOSAL_ALREADY_DECIDED: "That proposal was already decided.",
   WORKSPACE_SUSPENDED: "This workspace is suspended.",
   CSRF_REJECTED: "Your session has changed. Sign in again.",
   AI_SERVICE_UNAVAILABLE: "The AI service is unavailable. Try again shortly.",
@@ -116,6 +138,11 @@ export function AiWorkspace({ id, csrf, canEdit, canGovern, data }: Props) {
   const [scheduleGoal, setScheduleGoal] = useState("");
   const [cadence, setCadence] = useState<"DAILY" | "WEEKLY">("DAILY");
   const [startAt, setStartAt] = useState("");
+  const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [chatBody, setChatBody] = useState("");
+  const [proposeGoal, setProposeGoal] = useState(false);
+  const [proposalTitle, setProposalTitle] = useState("");
+  const [proposalObjective, setProposalObjective] = useState("");
 
   const activeGoals = state.goals.filter((goal) => goal.status === "ACTIVE");
   const enabledTools = state.tools.filter((tool) => tool.enabled);
@@ -147,6 +174,12 @@ export function AiWorkspace({ id, csrf, canEdit, canGovern, data }: Props) {
       setLive("Live updates connected");
     });
     source.addEventListener("runs", (event) => apply(event));
+    source.addEventListener("chat", (event) => {
+      const payload = JSON.parse((event as MessageEvent).data) as {
+        messages: ChatMessage[];
+      };
+      setChat(payload.messages);
+    });
     source.addEventListener("end", () => {
       source.close();
       setLive("Live updates ended. Refresh the page to resume.");
@@ -167,6 +200,103 @@ export function AiWorkspace({ id, csrf, canEdit, canGovern, data }: Props) {
     if (response.ok) {
       const body = (await response.json()) as { data: AiData };
       setState(body.data);
+    }
+  }
+
+  // Loads the transcript once; live `chat` events keep it current after that.
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/v1/workspaces/${id}/ai/chat`, {
+      cache: "no-store",
+      credentials: "same-origin",
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { data: { messages: ChatMessage[] } } | null) => {
+        if (active && body) setChat(body.data.messages);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [id]);
+
+  async function chatRequest(path: string, payload: Record<string, unknown>) {
+    const response = await fetch(`/api/v1/workspaces/${id}/ai/chat${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-csrf-token": csrf },
+      credentials: "same-origin",
+      body: JSON.stringify(payload),
+    });
+    const body = (await response.json().catch(() => ({}))) as {
+      code?: string;
+      data?: Record<string, unknown>;
+    };
+    if (!response.ok) {
+      setError(
+        errorMessages[body.code ?? ""] ?? "The message could not be sent.",
+      );
+      return null;
+    }
+    return body.data ?? {};
+  }
+
+  // Posts a member message and, when asked, a typed goal proposal from it. The
+  // proposal stays pending until a second owner, admin or reviewer decides it.
+  async function sendChat(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const posted = await chatRequest("/messages", {
+        body: chatBody.trim(),
+      });
+      if (!posted) return;
+      setChatBody("");
+      if (proposeGoal) {
+        const created = await chatRequest("/proposals", {
+          messageId: posted.id,
+          kind: "CREATE_GOAL",
+          payload: {
+            title: proposalTitle.trim(),
+            objective: proposalObjective.trim(),
+          },
+        });
+        if (created) {
+          setProposeGoal(false);
+          setProposalTitle("");
+          setProposalObjective("");
+          setNotice("Proposal sent for approval.");
+        }
+      } else {
+        setNotice("Message sent.");
+      }
+    } catch {
+      setError(
+        "The message could not be sent. Check your connection and try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decide(proposalId: string, decision: "APPROVE" | "REJECT") {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await chatRequest(`/proposals/${proposalId}/decision`, {
+        decision,
+      });
+      if (result) {
+        setNotice(
+          decision === "APPROVE" ? "Proposal approved." : "Proposal rejected.",
+        );
+      }
+    } catch {
+      setError("The decision could not be recorded. Try again.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -308,6 +438,125 @@ export function AiWorkspace({ id, csrf, canEdit, canGovern, data }: Props) {
           {notice}
         </p>
       ) : null}
+
+      <section aria-labelledby="chat-heading" className="discover-panel">
+        <h2 id="chat-heading">Assistant chat</h2>
+        {chat.length === 0 ? (
+          <p>No messages yet.</p>
+        ) : (
+          <ol aria-label="Chat transcript" className="assistant-transcript">
+            {chat.map((message) => (
+              <li key={message.id}>
+                <p>
+                  <strong>
+                    {message.inputTrust === "TRUSTED_MEMBER"
+                      ? "Member"
+                      : "External (untrusted)"}
+                  </strong>{" "}
+                  <time dateTime={message.createdAt}>
+                    {when(message.createdAt)}
+                  </time>
+                </p>
+                <p>{message.body}</p>
+                {message.proposals.map((proposal) => (
+                  <div key={proposal.id} className="assistant-proposal">
+                    <p>
+                      Proposed goal:{" "}
+                      <strong>
+                        {proposal.payload.title ??
+                          proposal.payload.goalId ??
+                          "Unnamed"}
+                      </strong>{" "}
+                      (
+                      {proposal.status === "PENDING_APPROVAL"
+                        ? "Pending approval"
+                        : proposal.status === "APPROVED"
+                          ? "Approved"
+                          : "Rejected"}
+                      )
+                    </p>
+                    {proposal.status === "PENDING_APPROVAL" && canGovern ? (
+                      <div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => decide(proposal.id, "APPROVE")}
+                        >
+                          Approve proposal
+                        </button>{" "}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => decide(proposal.id, "REJECT")}
+                        >
+                          Reject proposal
+                        </button>
+                        <p className="assistant-hint">
+                          Another owner, admin or reviewer must decide. Approval
+                          records the decision only.
+                        </p>
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </li>
+            ))}
+          </ol>
+        )}
+        {canEdit ? (
+          <form onSubmit={sendChat} className="workspace-form">
+            <label>
+              Message
+              <textarea
+                name="chat-body"
+                required
+                maxLength={2000}
+                rows={3}
+                value={chatBody}
+                onChange={(event) => setChatBody(event.target.value)}
+              />
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={proposeGoal}
+                onChange={(event) => setProposeGoal(event.target.checked)}
+              />{" "}
+              Propose a goal from this message
+            </label>
+            {proposeGoal ? (
+              <>
+                <label>
+                  Proposed goal title
+                  <input
+                    name="proposal-title"
+                    required
+                    minLength={3}
+                    maxLength={200}
+                    value={proposalTitle}
+                    onChange={(event) => setProposalTitle(event.target.value)}
+                  />
+                </label>
+                <label>
+                  Proposed goal objective
+                  <textarea
+                    name="proposal-objective"
+                    maxLength={2000}
+                    rows={2}
+                    value={proposalObjective}
+                    onChange={(event) =>
+                      setProposalObjective(event.target.value)
+                    }
+                  />
+                </label>
+              </>
+            ) : null}
+            <button type="submit" disabled={busy}>
+              Send message
+            </button>
+          </form>
+        ) : null}
+      </section>
 
       <section aria-labelledby="budget-heading" className="discover-panel">
         <h2 id="budget-heading">Monthly budget</h2>

@@ -2,6 +2,7 @@ import type { FastifyAdapter } from "@nestjs/platform-fastify";
 import type { IdentityStore } from "./store.js";
 import { readSessionCookie } from "./session-cookie.js";
 import { call, errors, type Result } from "./ai-routes.js";
+import { callChat, chatErrors } from "./chat-routes.js";
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 
@@ -31,13 +32,40 @@ type Run = {
   createdAt: string;
 };
 type Snapshot = { budget: Budget; runs: Run[] };
+type ChatProposal = { id: string; status: string };
+type ChatMessage = { id: string; proposals: ChatProposal[] };
+type ChatSnapshot = { messages: ChatMessage[] };
 
-// Live run and budget updates for one workspace. The stream is read-only and
-// tenant-bound: every poll goes through the guarded `list` operation, so a
-// revoked member or another tenant's workspace id gets the same 404 as a read.
+// Reads the run snapshot and the chat transcript together, both through guarded
+// functions, so the tenant and role checks run on every poll.
+async function readBoth(
+  store: IdentityStore,
+  session: string,
+  workspaceId: string,
+): Promise<{ runs: Result; chat: Result }> {
+  const [runs, chat] = await Promise.all([
+    call(store, session, workspaceId, "list", null, null),
+    callChat(store, session, workspaceId, "list_chat", null, null),
+  ]);
+  return { runs, chat };
+}
+
+const chatKeyOf = (snapshot: ChatSnapshot) =>
+  JSON.stringify(
+    snapshot.messages.map((message) => [
+      message.id,
+      message.proposals.map((proposal) => [proposal.id, proposal.status]),
+    ]),
+  );
+
+// Live run, budget and chat updates for one workspace. The stream is read-only
+// and tenant-bound: every poll goes through guarded functions, so a revoked
+// member or another tenant's workspace id gets the same 404 as a read.
 //
 // `?events=N` (1..20) bounds the stream to N events, so a client can take a
 // single snapshot and close. Without it the stream runs until `maxMs` elapses.
+// Events: `snapshot` (budget and runs), `runs` (changed runs), `chat` (the
+// transcript with its typed proposals, sent when a message or decision changes).
 export function registerAiStream(
   adapter: FastifyAdapter,
   store: IdentityStore | null,
@@ -67,14 +95,16 @@ export function registerAiStream(
       if (bounded && (!Number.isInteger(bound) || bound < 1 || bound > 20))
         return reply.code(422).send({ code: "INVALID_AI" });
 
-      let first: Result;
+      let first: { runs: Result; chat: Result };
       try {
-        first = await call(store, session, workspaceId, "list", null, null);
+        first = await readBoth(store, session, workspaceId);
       } catch {
         return reply.code(503).send({ code: "AI_SERVICE_UNAVAILABLE" });
       }
-      if ("code" in first)
-        return reply.code(errors[first.code] ?? 422).send(first);
+      if ("code" in first.runs)
+        return reply.code(errors[first.runs.code] ?? 422).send(first.runs);
+      if ("code" in first.chat)
+        return reply.code(chatErrors[first.chat.code] ?? 422).send(first.chat);
 
       reply.hijack();
       const raw = reply.raw;
@@ -90,6 +120,7 @@ export function registerAiStream(
       let busy = false;
       let finished = false;
       let lastKey = "";
+      let lastChatKey = "";
 
       const finish = (reason: string) => {
         if (finished) return;
@@ -111,9 +142,13 @@ export function registerAiStream(
           snapshot.runs.map((run) => [run.id, run.status, run.actualMicro]),
         ]);
 
-      const initial = (first as { data: Snapshot }).data;
+      const initial = (first.runs as { data: Snapshot }).data;
+      const initialChat = (first.chat as { data: ChatSnapshot }).data;
       lastKey = keyOf(initial);
+      lastChatKey = chatKeyOf(initialChat);
       emit("snapshot", initial);
+      if (finished) return;
+      emit("chat", initialChat);
       if (finished) return;
 
       // The response closes when the client disconnects; stop polling then.
@@ -122,21 +157,29 @@ export function registerAiStream(
         setInterval(() => {
           if (busy || finished) return;
           busy = true;
-          call(store, session, workspaceId, "list", null, null)
+          readBoth(store, session, workspaceId)
             .then((next) => {
               if (finished) return;
-              if ("code" in next) {
-                raw.write(
-                  `event: error\ndata: ${JSON.stringify({ code: next.code })}\n\n`,
-                );
-                finish("error");
-                return;
+              for (const result of [next.runs, next.chat]) {
+                if ("code" in result) {
+                  raw.write(
+                    `event: error\ndata: ${JSON.stringify({ code: result.code })}\n\n`,
+                  );
+                  finish("error");
+                  return;
+                }
               }
-              const snapshot = (next as { data: Snapshot }).data;
+              const snapshot = (next.runs as { data: Snapshot }).data;
               const key = keyOf(snapshot);
               if (key !== lastKey) {
                 lastKey = key;
                 emit("runs", snapshot);
+              }
+              const chat = (next.chat as { data: ChatSnapshot }).data;
+              const chatKey = chatKeyOf(chat);
+              if (chatKey !== lastChatKey) {
+                lastChatKey = chatKey;
+                emit("chat", chat);
               }
             })
             .catch(() => finish("error"))

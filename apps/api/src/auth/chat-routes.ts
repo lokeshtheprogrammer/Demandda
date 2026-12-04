@@ -27,7 +27,7 @@ type Reply = { code: (status: number) => { send: (body: unknown) => unknown } };
 
 // Calls the guarded chat function. Tenant, role, state and audit checks all live
 // in SQL; this layer only shapes the request.
-async function callChat(
+export async function callChat(
   store: IdentityStore,
   session: string,
   workspaceId: string,

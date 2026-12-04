@@ -1955,6 +1955,85 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     { action: "ai.tool_config_set", n: 1 },
   ]);
 
+  // Chat: a member posts a message and proposes a typed goal. The proposer
+  // cannot approve their own proposal, and the transcript streams over SSE.
+  const chatUrl = workspaces + "/" + workspaceId + "/ai/chat";
+  const chatCall = (cookie, csrf, path, payload) =>
+    app.inject({
+      method: payload === undefined ? "GET" : "POST",
+      url: chatUrl + path,
+      headers:
+        payload === undefined
+          ? { cookie }
+          : { cookie, origin, "x-csrf-token": csrf },
+      payload,
+    });
+  assert.equal(
+    (await app.inject({ method: "GET", url: chatUrl })).statusCode,
+    401,
+  );
+  const emptyChat = await chatCall(rotatedCookie, undefined, "");
+  assert.equal(emptyChat.statusCode, 200);
+  assert.deepEqual(emptyChat.json().data.messages, []);
+  assert.equal(
+    (
+      await chatCall(rotatedCookie, "forged-token", "/messages", {
+        body: "Forged message",
+      })
+    ).statusCode,
+    403,
+  );
+  assert.equal(
+    (
+      await chatCall(rotatedCookie, signedIn.csrfToken, "/messages", {
+        body: "",
+      })
+    ).statusCode,
+    422,
+  );
+  const posted = await chatCall(
+    rotatedCookie,
+    signedIn.csrfToken,
+    "/messages",
+    {
+      body: "Prioritise the EU pilot.",
+    },
+  );
+  assert.equal(posted.statusCode, 201);
+  const messageId = posted.json().data.id;
+  assert.equal(typeof messageId, "string");
+  const proposed = await chatCall(
+    rotatedCookie,
+    signedIn.csrfToken,
+    "/proposals",
+    {
+      messageId,
+      kind: "CREATE_GOAL",
+      payload: { title: "EU pilot", objective: "Run the pilot" },
+    },
+  );
+  assert.equal(proposed.statusCode, 201);
+  assert.equal(proposed.json().data.status, "PENDING_APPROVAL");
+  const proposalId = proposed.json().data.id;
+  const selfDecision = await chatCall(
+    rotatedCookie,
+    signedIn.csrfToken,
+    "/proposals/" + proposalId + "/decision",
+    { decision: "APPROVE" },
+  );
+  assert.equal(selfDecision.statusCode, 403);
+  assert.equal(selfDecision.json().code, "SELF_APPROVAL_FORBIDDEN");
+  assert.equal((await chatCall(secondCookie, undefined, "")).statusCode, 404);
+
+  const chatStream = await stream(rotatedCookie, "?events=2");
+  assert.equal(chatStream.statusCode, 200);
+  assert.match(chatStream.body, /event: snapshot\ndata: \{.*"budget":\{/);
+  assert.match(
+    chatStream.body,
+    /event: chat\ndata: \{"messages":\[.*Prioritise the EU pilot\./,
+  );
+  assert.match(chatStream.body, /event: end\ndata: \{"reason":"bounded"\}/);
+
   await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [
     workspaceId,
   ]);

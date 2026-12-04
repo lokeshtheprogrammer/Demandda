@@ -1643,4 +1643,100 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT lease_check;
 
+SAVEPOINT worker_gate_check;
+RESET ROLE;
+INSERT INTO tenant_settings (tenant_id, dispatch_paused)
+VALUES ('20000000-0000-4000-8000-000000000001', false)
+ON CONFLICT (tenant_id) DO NOTHING;
+
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    res jsonb;
+BEGIN
+    res := public.worker_tenant_gate('20000000-0000-4000-8000-000000000001');
+    IF res->'data'->>'allowed' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Active tenant blocked: %', res; END IF;
+
+    res := public.worker_tenant_gate(NULL);
+    IF res->>'code' <> 'INVALID_WORKER' THEN RAISE EXCEPTION 'Null tenant accepted: %', res; END IF;
+
+    res := public.worker_tenant_gate('90000000-0000-4000-8000-000000000009');
+    IF res->>'code' <> 'TENANT_NOT_FOUND' THEN RAISE EXCEPTION 'Unknown tenant accepted: %', res; END IF;
+
+    res := public.worker_run_gate('20000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000001', 0);
+    IF res->>'code' <> 'RUN_NOT_FOUND' THEN RAISE EXCEPTION 'Unknown run passed the gate: %', res; END IF;
+
+    BEGIN
+        PERFORM 1 FROM public.tenant_settings LIMIT 1;
+        RAISE EXCEPTION 'Engagement worker read tenant_settings directly';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        PERFORM 1 FROM public.data_request LIMIT 1;
+        RAISE EXCEPTION 'Engagement worker read data_request directly';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END $$;
+
+RESET ROLE;
+UPDATE tenant_settings SET dispatch_paused = true WHERE tenant_id = '20000000-0000-4000-8000-000000000001';
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    res jsonb;
+BEGIN
+    res := public.worker_tenant_gate('20000000-0000-4000-8000-000000000001');
+    IF res->>'code' <> 'DISPATCH_PAUSED' THEN RAISE EXCEPTION 'Paused tenant passed the gate: %', res; END IF;
+END $$;
+
+RESET ROLE;
+UPDATE tenant_settings SET dispatch_paused = false WHERE tenant_id = '20000000-0000-4000-8000-000000000001';
+INSERT INTO engagement_kill_switch (tenant_id, engaged, updated_by)
+VALUES ('20000000-0000-4000-8000-000000000001', true, '10000000-0000-4000-8000-000000000001');
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    res jsonb;
+BEGIN
+    res := public.worker_tenant_gate('20000000-0000-4000-8000-000000000001');
+    IF res->>'code' <> 'KILL_SWITCH_ENGAGED' THEN RAISE EXCEPTION 'Engaged kill switch passed the gate: %', res; END IF;
+END $$;
+
+RESET ROLE;
+UPDATE engagement_kill_switch SET engaged = false WHERE tenant_id = '20000000-0000-4000-8000-000000000001';
+INSERT INTO data_request (tenant_id, kind, status, requested_by, scheduled_for)
+VALUES ('20000000-0000-4000-8000-000000000001', 'DELETE', 'SCHEDULED', '30000000-0000-4000-8000-000000000001', now() + interval '7 days');
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    res jsonb;
+BEGIN
+    res := public.worker_tenant_gate('20000000-0000-4000-8000-000000000001');
+    IF res->>'code' <> 'DELETE_REQUEST_BLOCKS' THEN RAISE EXCEPTION 'Scheduled erasure passed the gate: %', res; END IF;
+END $$;
+
+RESET ROLE;
+UPDATE data_request SET status = 'CANCELLED', cancelled_at = now()
+WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND kind = 'DELETE';
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    res jsonb;
+BEGIN
+    res := public.worker_tenant_gate('20000000-0000-4000-8000-000000000001');
+    IF res->'data'->>'allowed' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Cancelled erasure still blocks: %', res; END IF;
+END $$;
+
+RESET ROLE;
+UPDATE tenant SET status = 'SUSPENDED' WHERE id = '20000000-0000-4000-8000-000000000001';
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    res jsonb;
+BEGIN
+    res := public.worker_tenant_gate('20000000-0000-4000-8000-000000000001');
+    IF res->>'code' <> 'TENANT_NOT_ACTIVE' THEN RAISE EXCEPTION 'Suspended tenant passed the gate: %', res; END IF;
+END $$;
+ROLLBACK TO SAVEPOINT worker_gate_check;
+
 ROLLBACK;

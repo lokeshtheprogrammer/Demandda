@@ -1,23 +1,11 @@
 import { Pool } from "pg";
-import { startRuntime, type Handlers } from "./runtime.js";
+import { startRuntime } from "./runtime.js";
 import { startOutboxRunner } from "./outbox-runner.js";
 import { postgresLeaseStore } from "./lease-store.js";
-
-// Handlers for ingestion, discovery, agent, dispatch, reconcile and maintenance
-// are wired in later slices. Until then a job that reaches one fails and is
-// dead-lettered after its retries, so no work is silently acknowledged.
-const notYetWired = async ({ name }: { name: string }) => {
-  throw new Error(`handler not wired: ${name}`);
-};
-const handlers: Handlers = {
-  ingestion: notYetWired,
-  discovery: notYetWired,
-  agent: notYetWired,
-  dispatch: notYetWired,
-  reconcile: notYetWired,
-  scheduler: notYetWired,
-  maintenance: notYetWired,
-};
+import { postgresGates, type GateDecision } from "./gates.js";
+import { buildHandlers } from "./handlers.js";
+import { createNritaxAdapter } from "./nritax.js";
+import { runOutboxCycle, type OutboxDb } from "./outbox.js";
 
 const redisUrl = process.env.REDIS_URL;
 if (!redisUrl) {
@@ -31,17 +19,55 @@ const log = (event: Record<string, unknown>) =>
   console.log(JSON.stringify(event));
 const engagementDatabaseUrl = process.env.ENGAGEMENT_WORKER_DATABASE_URL;
 
-// Run-bearing jobs are fenced through the engagement worker role, which reads the
-// fence token from the guarded worker_current_run function. Without that database
-// a run-bearing job fails closed rather than running unfenced.
-const leasePool = engagementDatabaseUrl
+// Every gate, lease and outbox call goes through the engagement worker role. When
+// that database is not configured, each call throws, so the job fails closed.
+const workerPool = engagementDatabaseUrl
   ? new Pool({ connectionString: engagementDatabaseUrl, max: 2 })
   : null;
+const workerDb: OutboxDb | null = workerPool
+  ? {
+      query: async <T>(sql: string, params: unknown[]) => {
+        const result = await workerPool.query(sql, params);
+        return { rows: result.rows as T[] };
+      },
+    }
+  : null;
+const unconfigured = async (): Promise<never> => {
+  throw new Error("worker database not configured");
+};
+const gates = workerDb
+  ? postgresGates(workerDb)
+  : { tenant: unconfigured, run: unconfigured };
+
+const adapter = createNritaxAdapter(process.env);
+const worker = `dispatch:${process.pid}`;
+const handlers = buildHandlers({
+  gates: gates as {
+    tenant(tenantId: string): Promise<GateDecision>;
+    run(
+      tenantId: string,
+      runId: string,
+      fenceToken: number,
+    ): Promise<GateDecision>;
+  },
+  runOutbox: async () => {
+    if (!workerDb || !adapter.enabled) return;
+    await runOutboxCycle({
+      db: workerDb,
+      adapter,
+      worker,
+      batchSize: 10,
+      leaseSeconds: 120,
+    });
+  },
+  log,
+});
+
 const runtime = startRuntime({
   redisUrl,
-  leases: leasePool
+  leases: workerDb
     ? postgresLeaseStore({
-        query: (sql, params) => leasePool.query(sql, params),
+        query: (sql, params) => workerPool!.query(sql, params),
       })
     : {
         currentRun: async () => {
@@ -71,7 +97,7 @@ if (engagementDatabaseUrl) {
 }
 
 const stop = () =>
-  void Promise.all([runtime.close(), outbox.stop(), leasePool?.end()]).then(
+  void Promise.all([runtime.close(), outbox.stop(), workerPool?.end()]).then(
     () => process.exit(0),
   );
 process.on("SIGTERM", stop);

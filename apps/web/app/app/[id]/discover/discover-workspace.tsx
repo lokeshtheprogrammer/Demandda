@@ -131,6 +131,8 @@ const staleLabels: Record<string, string> = {
   EVIDENCE_CHANGED: "the evidence changed",
   TARGET_CHANGED: "the offering or capability changed",
   CAPACITY_CHANGED: "capacity changed",
+  ECONOMICS_CHANGED: "the economics changed",
+  FACT_CHANGED: "the business facts changed",
 };
 
 const capacityLabels: Record<string, string> = {

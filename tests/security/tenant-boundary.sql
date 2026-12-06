@@ -1135,6 +1135,92 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT discover_window_check;
 
+SAVEPOINT discover_inputs_check;
+RESET ROLE;
+INSERT INTO identity_session (token_hash, user_id, expires_at)
+VALUES ('synthetic-inputs-session', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+INSERT INTO twin_entity (id, tenant_id, kind, external_key) VALUES
+('40000000-0000-4000-8000-000000000012', '20000000-0000-4000-8000-000000000001', 'RESOURCE', 'inputs-labour');
+INSERT INTO operational_capacity (id, tenant_id, entity_id, resource_code, resource_type, name, unit_code, period_start, period_end, available_qty, verification_state)
+VALUES ('60000000-0000-4000-8000-000000000012', '20000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000012',
+        'inputs-labour', 'STAFF_HOURS', 'Inputs labour', 'HOUR', '2031-01-01T00:00:00Z', '2031-02-01T00:00:00Z', 10, 'VERIFIED');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    offering_id text;
+    signal_id text;
+    match_id text;
+    match_json jsonb;
+    tenant_a text := '20000000-0000-4000-8000-000000000001';
+    session_token text := 'synthetic-inputs-session';
+BEGIN
+    res := public.workspace_offerings(session_token, tenant_a::uuid,
+        '{"sku":"inputs-planter","name":"Inputs planter","description":"Staleness fixture","category":"Plants","unitCode":"plant","currency":"INR","priceMinMicro":"249000000","priceMaxMicro":"250100000","minOrder":"10"}'::jsonb, 'inputs-req-0');
+    offering_id := res->'data'->>'id';
+    IF offering_id IS NULL THEN RAISE EXCEPTION 'Offering fixture failed: %', res; END IF;
+
+    res := public.workspace_capacity_ops(session_token, tenant_a::uuid, 'link',
+        jsonb_build_object('offeringId', offering_id, 'capacityId', '60000000-0000-4000-8000-000000000012', 'factor', '1'), 'inputs-req-1');
+    IF res->'data'->>'id' IS NULL THEN RAISE EXCEPTION 'Capacity link failed: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'create_signal',
+        '{"sourceKind":"RFQ","title":"Inputs tender","summary":"Staleness fixture","observedAt":"2026-12-01T00:00:00Z"}'::jsonb, 'inputs-req-2');
+    signal_id := res->'data'->>'id';
+    IF signal_id IS NULL THEN RAISE EXCEPTION 'Signal fixture failed: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'record_match',
+        jsonb_build_object('demandSignalId', signal_id, 'targetKind', 'OFFERING', 'targetId', offering_id,
+          'scoringVersion', 0, 'fitScore', 50, 'feasibilityStatus', 'FEASIBLE', 'reasons', '[]'::jsonb,
+          'requirements', '[]'::jsonb, 'inputs', '{"evidenceCoverage":0.5,"freshness":1,"commercialFit":0.5}'::jsonb,
+          'requestedUnits', '2', 'windowStart', '2031-01-05T00:00:00Z', 'windowEnd', '2031-01-06T00:00:00Z',
+          'capacityState', 'FEASIBLE'), 'inputs-req-3');
+    match_id := res->'data'->>'id';
+    IF match_id IS NULL THEN RAISE EXCEPTION 'Match fixture rejected: %', res; END IF;
+
+    res := public.workspace_discover(session_token, tenant_a::uuid, 'list');
+    SELECT m INTO match_json FROM jsonb_array_elements(res->'data'->'signals') sg, jsonb_array_elements(sg->'matches') m
+    WHERE m->>'id' = match_id;
+    IF match_json->'stale' <> '[]'::jsonb THEN RAISE EXCEPTION 'Fresh match reported stale: %', match_json; END IF;
+END $$;
+
+-- Each input changes on its own and is reported as its own reason.
+RESET ROLE;
+UPDATE operational_capacity SET available_qty = 1 WHERE id = '60000000-0000-4000-8000-000000000012';
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    match_json jsonb;
+    match_id text;
+BEGIN
+    res := public.workspace_discover('synthetic-inputs-session', '20000000-0000-4000-8000-000000000001'::uuid, 'list');
+    SELECT m INTO match_json FROM jsonb_array_elements(res->'data'->'signals') sg, jsonb_array_elements(sg->'matches') m
+    WHERE (m->'demand'->>'requestedUnits')::numeric = 2;
+    IF NOT (match_json->'stale' @> '["CAPACITY_CHANGED"]') THEN
+        RAISE EXCEPTION 'Capacity change not reported stale: %', match_json;
+    END IF;
+END $$;
+
+RESET ROLE;
+INSERT INTO business_economics (tenant_id, currency, unit_cost_micro, valid_from)
+VALUES ('20000000-0000-4000-8000-000000000001', 'INR', 1000000, now());
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    match_json jsonb;
+BEGIN
+    res := public.workspace_discover('synthetic-inputs-session', '20000000-0000-4000-8000-000000000001'::uuid, 'list');
+    SELECT m INTO match_json FROM jsonb_array_elements(res->'data'->'signals') sg, jsonb_array_elements(sg->'matches') m
+    WHERE (m->'demand'->>'requestedUnits')::numeric = 2;
+    IF NOT (match_json->'stale' @> '["CAPACITY_CHANGED","ECONOMICS_CHANGED"]') THEN
+        RAISE EXCEPTION 'Economics change not reported stale: %', match_json;
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT discover_inputs_check;
+
 SAVEPOINT ai_check;
 RESET ROLE;
 INSERT INTO identity_session (token_hash, user_id, expires_at)

@@ -879,6 +879,8 @@ model OpportunityScoreRevision {
   scoreInputs        Json     @map("score_inputs")
   actorId            String   @map("actor_id") @db.Uuid
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
+  economicsBasis     String?  @map("economics_basis")
+  factBasis          String?  @map("fact_basis")
   tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   match              OpportunityMatch @relation(fields: [tenantId, opportunityMatchId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
 

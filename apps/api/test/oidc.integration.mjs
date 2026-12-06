@@ -1834,6 +1834,36 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     { action: "discover.match_rescored", n: 3 },
   ]);
 
+  // A changed economics version makes every match stale; a re-score clears it.
+  await admin.query(
+    "INSERT INTO business_economics (tenant_id, currency, unit_cost_micro, valid_from) VALUES ($1, 'INR', 1000000, now())",
+    [workspaceId],
+  );
+  const matchesAfterEconomics = (await discover(rotatedCookie))
+    .json()
+    .data.signals.flatMap((signal) => signal.matches);
+  assert.ok(matchesAfterEconomics.length > 0);
+  for (const item of matchesAfterEconomics)
+    assert.ok(item.stale.includes("ECONOMICS_CHANGED"), JSON.stringify(item));
+  const rescoredAfterEconomics = await discover(
+    rotatedCookie,
+    signedIn.csrfToken,
+    rescoreInput,
+  );
+  assert.equal(
+    rescoredAfterEconomics.statusCode,
+    200,
+    rescoredAfterEconomics.payload,
+  );
+  assert.equal(
+    rescoredAfterEconomics.json().data.rescored,
+    matchesAfterEconomics.length,
+  );
+  const matchesAfterRescore = (await discover(rotatedCookie))
+    .json()
+    .data.signals.flatMap((signal) => signal.matches);
+  for (const item of matchesAfterRescore) assert.deepEqual(item.stale, []);
+
   // S5 engagement: auth, CSRF, validation, lead and draft creation, approval gate.
   const engagement = (cookie, csrf, payload) =>
     app.inject({

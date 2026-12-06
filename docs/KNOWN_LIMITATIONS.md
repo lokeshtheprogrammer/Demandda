@@ -1,8 +1,8 @@
 # Known limitations
 
 - The production identity provider still needs its live issuer, client credentials and approved secret configuration. T-13 website ingestion and the pgvector hybrid-search migration passed hosted CI run `47171746767`; live ingestion of a reachable public site still depends on an available source.
-- Discover gates a match when the requester supplies an offering quantity and complete window; this passed hosted PostgreSQL and browser checks at run `47171746767`. Demand-window persistence, automatic re-scoring after Twin/signal changes, capability-to-capacity mapping, and full UI history for revised scoring remain incomplete.
-- The BullMQ runtime still lacks PostgreSQL-backed queue handlers, a Postgres fence-token lease store, the goal-level scheduler loop, and chat/task-progress SSE. Run-bearing jobs therefore fail closed; the chat proposal flow remains incomplete.
+- Discover gates a match when the requester supplies an offering quantity and complete window. Demand-window persistence, capability-to-capacity links and multi-resource quotes are verified at `889ff32` (run `47614804222`). Stale matches are detected for signals, scoring config, evidence, targets, capacity, economics and facts, and the user re-scores from the discover page. Re-scoring is not automatic: no background job re-scores matches when inputs change. Full UI history for revised scoring remains incomplete.
+- Agent runs are executed by the worker only when they request no tools. A run that requests a tool is failed with one `agent_task` per tool, because no tool executor exists. Stranded `QUEUED` runs are cancelled after 15 minutes and stranded `RUNNING` runs are failed after 10 minutes, but only when the reconcile job runs; its production schedule is not verified. The goal-level scheduler loop has not been run end to end against live Redis and PostgreSQL. The chat proposal flow remains incomplete.
 - PostgreSQL 16 migrations and SQL checks ran in a disposable native cluster. Docker is unavailable on the current Windows host, so local Compose startup is unverified. The hosted Compose application smoke check passed on the first continuation revision. See the test report for the exact commit and run. The optional MinIO profile requires a locally supplied image.
 - NRITAX.AI is designated as the first integration. Its live activation requires the approved endpoint contract and credentials.
 - Production deployment and commercial activation remain gated.
@@ -12,3 +12,5 @@
 - The demo banner renders from the workspace layout and the seed sets demo_mode, but no browser test opens a demo workspace.
 - Six-width and WCAG 2.2 AA checks cover the pages the authenticated E2E journey visits, not every workspace page.
 - The backup and restore drill runs in CI against a disposable database only. A production restore has not been drilled.
+- The worker's live-Postgres check runs as a disposable CI login role. Production provisioning of the engagement worker login and its connection string is separate and is not verified here.
+- The browser check for task progress covers only the empty state, because no worker runs in the browser test. Failed-task rendering is verified through the API stream test.

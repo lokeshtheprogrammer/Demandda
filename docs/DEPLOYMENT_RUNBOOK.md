@@ -20,6 +20,22 @@ Observed in run `47104571550`: pg_dump 16.16; dump 434847 bytes; rows tenant 2/2
 
 A production restore has not been drilled. Before any production restore, take the dump with the migration role, restore it into a new database, run the security SQL against that copy, and only then point the application at it.
 
+## Worker configuration
+
+The worker needs `REDIS_URL` and `ENGAGEMENT_WORKER_DATABASE_URL`. Without the database URL, every tenant, run and lease check fails closed, so agent and discovery jobs are refused and the reconciler stays idle. The engagement worker connects with a login that holds only the `demandda_engagement_worker` role. Its guarded functions are the only surface it can call, and the agent queue starts and settles runs through them. Stranded runs are closed after 15 minutes when `QUEUED` and 10 minutes when `RUNNING`.
+
+CI provisions a disposable login for its live-Postgres check (`tests/security/worker-test-role.sql`). Production credentials are provisioned separately and are not verified by CI.
+
+## External gates
+
+These gates cannot be closed by CI and must be verified before a release decision:
+
+- Live OIDC issuer credentials and redirect registration for production sign-in.
+- A live S3 bucket with the approved CORS policy for browser uploads.
+- The NRITAX.AI contract and credentials (T-30). The connector stays disabled until both are approved.
+- A production database restore drill, run against a copy restored into a new database.
+- Pilot customer validation. No pilot evidence has been collected.
+
 ## Feature flags
 
 P1/S7 and P2/S8 flags stay OFF. Do not enable them until their gates are documented as passed.

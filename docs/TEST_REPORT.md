@@ -248,3 +248,29 @@ A connector event ID reused with a different payload is refused as `EVENT_HASH_C
 Hosted CI run `47606964832` at `f88ee1c` failed in `pnpm test:security`: the guard role had no audit insert policy for the new alert action. Migration `20261213000300_connector_webhook_alert_policy` added one narrow policy, and run `47607390323` passed at `f0c52f8`.
 
 Not verified: provider-specific delivery and reconciliation, so T-23 stays IN_PROGRESS.
+
+## P0 slices S2 to S4 completion
+
+Commits on main and their hosted Foundation runs, in order:
+
+| Commit    | Run                                                                                     | Result                                                                                                                        |
+| --------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `889ff32` | [47614804222](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/47614804222) | S2 multi-resource capacity links, quotes and reservations. Green.                                                             |
+| `b3c8b28` | [47615555272](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/47615555272) | S3 stale reasons for capacity, economics and facts. Green.                                                                    |
+| `41e8877` | [47617809348](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/47617809348) | S4 worker execution. Failed at `test:security`: a SET-clause function dropped the tenant setting after its gate.              |
+| `53bd507` | [47618100390](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/47618100390) | Re-set the tenant after each gate. Failed in OIDC: stream membership read was hidden by RLS (404).                            |
+| `2d24faf` | [47618537839](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/47618537839) | Scoped the task read to the signed-in user. Failed in OIDC: an `agent_task` regex assumed key order that jsonb does not keep. |
+| `48234eb` | [47618869213](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/47618869213) | Matched task fields independently. Green.                                                                                     |
+| `38b9ac4` | [47619226914](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/47619226914) | Status matrix formatted. Green.                                                                                               |
+| `ab19dd0` | [47620120182](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/47620120182) | S3 browser staleness check, S4 task-progress browser check and live-Postgres worker check. Green.                             |
+| `82cccd2` | [47620437230](https://github.com/lokeshtheprogrammer/Demandda/actions/runs/47620437230) | Status matrix for S3 and S4. Green.                                                                                           |
+
+What the green runs cover:
+
+- Tenant-boundary SQL for multi-resource capacity, schedule occurrences, agent start and settlement, the stranded-run reconciler and task progress for the signed-in user.
+- OIDC integration for the capacity routes and the AI stream, including `agent_task` events and cross-tenant refusal.
+- Worker unit tests for the agent handler (zero-tool success, tool-bearing failure, fenced-out start and refused settlement) and the reconciler.
+- The worker's lease store, tenant gate, stranded-run read and due-schedule read against live Postgres as the engagement worker role. The test skips locally without a database and ran in CI.
+- The authenticated browser journey: the discover card shows "the economics changed" after a new economics version, and "Re-score all stale" clears it; the assistant page shows the empty task-progress state.
+
+Known gaps for these slices are in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md): re-scoring is user-triggered, zero-tool runs are the only runs that succeed, and the scheduler loop has not run end to end against live Redis and Postgres.

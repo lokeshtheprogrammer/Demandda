@@ -56,20 +56,14 @@ Object storage:
 
 Runtime targets:
 
-- `api`, `web` and `worker` each have a Dockerfile target. The worker target runs `apps/worker/dist/main.js` (added in this revision; not built or run in CI or Compose).
-- The API `/api/v1/health` returns 200 when the process is up. `/api/v1/ready` always returns 503 `WORKSPACE_NOT_CONFIGURED`. It does not check the database or Redis, so it cannot signal readiness yet.
-- Compose defines no worker service, and the `api` and `web` services do not receive `REDIS_URL` or `ENGAGEMENT_WORKER_DATABASE_URL`. Those values must be supplied by the production platform.
+- `api`, `web` and `worker` each have a Dockerfile target and Compose service (`infra/compose/compose.yaml`, `application` profile). The `worker` service receives `REDIS_URL` and `ENGAGEMENT_WORKER_DATABASE_URL`, and the `api` service receives `REDIS_URL`, `EMAIL_LOOKUP_HMAC_SECRET`, and `TRUST_PROXY`. All three targets built and started in hosted CI Compose smoke at `2c56142` (run `47623116933`).
+- `/api/v1/health` returns `200` when the process is up. `/api/v1/ready` returns `503` `WORKSPACE_NOT_CONFIGURED` when OIDC/DB is unconfigured, and executes `SELECT 1` against `AUTH_DATABASE_URL` (`200` `{"status":"ready","service":"demandda-api","database":"ok"}`, or `503` `DATABASE_UNAVAILABLE` on failure) when configured (verified in CI run `47623116933`).
+- `TRUST_PROXY=true` enables Fastify `trustProxy` behind an HTTPS reverse proxy (`infra/proxy/Caddyfile` provides a production Caddy template), and the API emits `Strict-Transport-Security: max-age=31536000; includeSubDomains` whenever `APP_ORIGIN` is `https://` (verified in `apps/api/test/foundation.test.mjs`).
+- OpenTelemetry collector tracing is not wired; API and worker write structured JSON logs to stdout/stderr.
 
-Not found in `apps/` and not configured in this revision:
+Verification gates run in hosted CI (`2c56142`, run `47623116933`, all jobs green):
 
-- HSTS or other security response headers.
-- `trust proxy` for the Fastify adapter, so the API does not read `X-Forwarded-*` from a reverse proxy.
-- OpenTelemetry or other tracing. The API and worker write JSON logs to the console only.
-
-Verification gates run for this revision on the local host, which has no Docker or PostgreSQL:
-
-- Passed: `pnpm format:check`, `pnpm lint`, `pnpm db:validate`, `pnpm db:generate`, `pnpm typecheck`, `pnpm test`, `pnpm build`.
-- Not run here: `pnpm db:migrate:deploy`, `pnpm test:security`, the OIDC integration suite, `bash scripts/backup-restore-drill.sh` (it needs Docker), and `bash infra/compose/smoke.sh` (it needs Docker).
+- Passed: `pnpm format:check`, `pnpm lint`, `pnpm db:validate`, `pnpm db:generate`, `pnpm db:migrate:deploy`, `pnpm db:seed:demo`, `bash scripts/backup-restore-drill.sh`, `pnpm test:security`, `Verify OIDC and restricted sessions` (including `/api/v1/ready` `200`), `prisma migrate diff --exit-code`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm test:e2e`, `Verify the authenticated browser journey`, and `bash infra/compose/smoke.sh`.
 
 Rollback:
 

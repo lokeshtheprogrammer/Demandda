@@ -1,0 +1,19 @@
+# Production HTTPS reverse proxy template (Caddy).
+# Set APP_DOMAIN (e.g. app.yourdomain.com) and enable TRUST_PROXY=true on the API.
+{$APP_DOMAIN} {
+  encode zstd gzip
+
+  header {
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "DENY"
+    Referrer-Policy "strict-origin-when-cross-origin"
+  }
+
+  handle /api/* {
+    reverse_proxy api:4000
+  }
+
+  handle {
+    reverse_proxy web:3000
+  }
+}

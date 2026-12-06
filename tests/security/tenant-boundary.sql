@@ -1841,6 +1841,13 @@ SAVEPOINT capacity_bundle_check;
 RESET ROLE;
 INSERT INTO identity_session (token_hash, user_id, expires_at)
 VALUES ('synthetic-bundle-session', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+-- The capacity_ops_check fixtures were rolled back with its savepoint, so this
+-- block creates its own offering and resource entities.
+INSERT INTO twin_entity (id, tenant_id, kind, external_key) VALUES
+('40000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 'OFFERING', 'bundle-offering'),
+('40000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', 'RESOURCE', 'bundle-labour');
+INSERT INTO business_offering (id, tenant_id, entity_id, entity_kind, sku, name, category, unit_code, currency)
+VALUES ('50000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000001', 'OFFERING', 'BUNDLE-1', 'Bundle', 'Garden', 'UNIT', 'INR');
 INSERT INTO operational_capacity (id, tenant_id, entity_id, resource_code, resource_type, name, unit_code, period_start, period_end, available_qty, verification_state)
 VALUES ('60000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000002',
         'labour-bundle-a', 'STAFF_HOURS', 'Labour bundle A', 'HOUR', '2031-01-01T00:00:00Z', '2031-02-01T00:00:00Z', 3, 'VERIFIED'),

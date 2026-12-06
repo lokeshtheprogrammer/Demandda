@@ -38,6 +38,9 @@ BEGIN
   IF v_gate ? 'code' THEN
     RETURN v_gate;
   END IF;
+  -- The gate's own tenant setting does not survive this function's SET clause on
+  -- return, so the tenant is set again before any tenant-scoped read.
+  PERFORM set_config('app.tenant_id', p_tenant_id::text, true);
 
   SELECT r.status::text, r.fence_token, jsonb_array_length(r.requested_tool_keys)
     INTO v_status, v_fence, v_tools
@@ -91,6 +94,9 @@ BEGIN
   IF v_gate ? 'code' THEN
     RETURN v_gate;
   END IF;
+  -- The gate's own tenant setting does not survive this function's SET clause on
+  -- return, so the tenant is set again before any tenant-scoped read.
+  PERFORM set_config('app.tenant_id', p_tenant_id::text, true);
 
   SELECT r.status::text, r.fence_token, r.reserved_micro, r.period_start, r.requested_tool_keys
     INTO v_status, v_fence, v_reserved, v_period, v_tool_keys
@@ -160,6 +166,7 @@ BEGIN
     IF (public.worker_tenant_gate(tenant_row.id)->'data'->>'allowed') IS DISTINCT FROM 'true' THEN
       CONTINUE;
     END IF;
+    PERFORM set_config('app.tenant_id', tenant_row.id::text, true);
     FOR candidate IN
       SELECT r.id, r.status::text AS status
       FROM public.agent_run r
@@ -204,6 +211,9 @@ BEGIN
   IF v_gate ? 'code' THEN
     RETURN v_gate;
   END IF;
+  -- The gate's own tenant setting does not survive this function's SET clause on
+  -- return, so the tenant is set again before any tenant-scoped read.
+  PERFORM set_config('app.tenant_id', p_tenant_id::text, true);
 
   SELECT r.status::text, r.fence_token, r.reserved_micro, r.period_start, r.updated_at
     INTO v_status, v_fence, v_reserved, v_period, v_updated
@@ -304,6 +314,7 @@ BEGIN
     IF (public.worker_tenant_gate(tenant_row.id)->'data'->>'allowed') IS DISTINCT FROM 'true' THEN
       CONTINUE;
     END IF;
+    PERFORM set_config('app.tenant_id', tenant_row.id::text, true);
     FOR candidate IN
       SELECT rs.tenant_id, rs.id, rs.goal_id, rs.cadence, rs.next_run_at, rs.fence_token
       FROM public.recurring_schedule rs

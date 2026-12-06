@@ -111,11 +111,17 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await page.getByLabel("Available quantity in plant").fill("500.25");
   await page.getByRole("button", { name: "Save window" }).click();
   await expect(
-    page.getByText("Available 500.25 plant", { exact: true }),
+    page
+      .locator("ul.workspace-list")
+      .first()
+      .getByText("Available 500.25 plant", { exact: true }),
   ).toBeVisible();
   await page.reload();
   await expect(
-    page.getByText("Available 500.25 plant", { exact: true }),
+    page
+      .locator("ul.workspace-list")
+      .first()
+      .getByText("Available 500.25 plant", { exact: true }),
   ).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.screenshot({
@@ -147,7 +153,12 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await page.getByLabel("End date (excluded)").fill("2027-01-08");
   await page.getByLabel("Available quantity in plant").fill("480");
   await page.getByRole("button", { name: "Save window" }).click();
-  await expect(page.getByText("Available 480 plant")).toBeVisible();
+  await expect(
+    page
+      .locator("ul.workspace-list")
+      .first()
+      .getByText("Available 480 plant", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("link", { name: "Offerings", exact: true }).click();
   await page
     .getByText("Edit or archive Commercial planter", { exact: true })

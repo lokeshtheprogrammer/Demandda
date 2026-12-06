@@ -130,12 +130,97 @@ test("an allowed tenant gate lets dispatch and reconcile run one outbox cycle", 
   assert.equal(d.outboxRuns, 2);
 });
 
-test("a stale run fence is a logged no-op for run-bearing jobs", async () => {
-  const d = deps({ allowed: true }, { allowed: false, code: "FENCE_REJECTED" });
+const agentDeps = ({ start, finish, stranded } = {}) => {
+  const logged = [];
+  const finished = [];
+  const handlers = buildHandlers({
+    gates: {
+      tenant: async () => ({ allowed: true }),
+      run: async () => ({ allowed: true }),
+    },
+    runOutbox: async () => {},
+    agent: {
+      start:
+        start ?? (async () => ({ allowed: true, fenceToken: 1, toolCount: 0 })),
+      finish:
+        finish ??
+        (async (t, r, fence, status, actual) => {
+          finished.push({ t, r, fence, status, actual });
+          return { allowed: true };
+        }),
+    },
+    stranded,
+    log: (event) => logged.push(event),
+  });
+  return { handlers, logged, finished };
+};
+
+test("a stale run fence is a logged no-op for agent jobs", async () => {
+  const d = agentDeps({
+    start: async () => ({ allowed: false, code: "FENCE_REJECTED" }),
+  });
   await d.handlers.agent(
-    job("agent", { tenantId: tenant, runId: run, fenceToken: 1 }),
+    job("agent", { tenantId: tenant, runId: run, fenceToken: 0 }),
   );
   assert.equal(d.logged[0].code, "FENCE_REJECTED");
+  assert.equal(d.finished.length, 0);
+});
+
+test("a zero-tool queued run starts at its fence and succeeds with no cost", async () => {
+  const d = agentDeps();
+  await d.handlers.agent(
+    job("agent", { tenantId: tenant, runId: run, fenceToken: 0 }),
+  );
+  assert.deepEqual(d.finished, [
+    { t: tenant, r: run, fence: 1, status: "SUCCEEDED", actual: 0 },
+  ]);
+  assert.equal(d.logged[0].event, "agent_run_settled");
+});
+
+test("a run that requested tools fails closed and settles FAILED", async () => {
+  const d = agentDeps({
+    start: async () => ({ allowed: true, fenceToken: 1, toolCount: 2 }),
+  });
+  await d.handlers.agent(
+    job("agent", { tenantId: tenant, runId: run, fenceToken: 0 }),
+  );
+  assert.equal(d.finished[0].status, "FAILED");
+  assert.equal(d.logged[0].reason, "TOOL_EXECUTOR_NOT_IMPLEMENTED");
+});
+
+test("a settlement refused by the database is logged, not retried as success", async () => {
+  const d = agentDeps({
+    finish: async () => ({ allowed: false, code: "FENCE_REJECTED" }),
+  });
+  await d.handlers.agent(
+    job("agent", { tenantId: tenant, runId: run, fenceToken: 0 }),
+  );
+  assert.equal(d.logged[0].code, "FENCE_REJECTED");
+});
+
+test("the reconciler closes each stranded run the database still confirms", async () => {
+  const reconciled = [];
+  const d = agentDeps({
+    stranded: {
+      strandedRuns: async (limit) => {
+        assert.equal(limit, 25);
+        return [
+          { tenantId: tenant, runId: run },
+          { tenantId: tenant, runId: "44444444-4444-4444-8444-444444444444" },
+        ];
+      },
+      reconcileRun: async (t, r) => {
+        reconciled.push(r);
+        return r === run
+          ? { allowed: true }
+          : { allowed: false, code: "RUN_NOT_STALE" };
+      },
+    },
+  });
+  await d.handlers.reconcile(job("reconcile", { tenantId: tenant }));
+  assert.deepEqual(reconciled, [run, "44444444-4444-4444-8444-444444444444"]);
+  assert.equal(d.logged[0].event, "stranded_run_reconciled");
+  assert.equal(d.logged[1].code, "RUN_NOT_STALE");
 });
 
 test("an allowed run-bearing job without an implementation fails closed as unrecoverable", async () => {

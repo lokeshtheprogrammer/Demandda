@@ -86,6 +86,27 @@ const handlers = buildHandlers({
         await agentQueue.add("agent", data, { jobId });
       }
     : undefined,
+  agent: pgGates
+    ? {
+        start: (tenantId, runId, fenceToken) =>
+          pgGates.startAgentRun(tenantId, runId, fenceToken),
+        finish: (tenantId, runId, fenceToken, status, actualMicro) =>
+          pgGates.finishAgentRun(
+            tenantId,
+            runId,
+            fenceToken,
+            status,
+            actualMicro,
+          ),
+      }
+    : undefined,
+  stranded: pgGates
+    ? {
+        strandedRuns: (limit) => pgGates.strandedRuns(limit),
+        reconcileRun: (tenantId, runId) =>
+          pgGates.reconcileRun(tenantId, runId),
+      }
+    : undefined,
   runOutbox: async () => {
     if (!workerDb || !adapter.enabled) return;
     await runOutboxCycle({

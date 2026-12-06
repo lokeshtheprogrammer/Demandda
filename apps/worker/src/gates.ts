@@ -49,7 +49,108 @@ export function postgresGates(db: LeaseQuery) {
         (rows[0] as { result: unknown } | undefined)?.result,
       );
     },
+    // Starts a QUEUED run at the fence the job carries. The reply carries the new
+    // fence and how many tools the run requested, so the handler knows what to do.
+    async startAgentRun(
+      tenantId: string,
+      runId: string,
+      fenceToken: number,
+    ): Promise<AgentStart> {
+      const { rows } = await db.query(
+        "SELECT public.worker_agent_start($1::uuid, $2::uuid, $3::bigint) AS result",
+        [tenantId, runId, fenceToken],
+      );
+      return decideAgentStart(
+        (rows[0] as { result: unknown } | undefined)?.result,
+      );
+    },
+    // Settles a RUNNING run at its current fence and releases the unused reservation.
+    async finishAgentRun(
+      tenantId: string,
+      runId: string,
+      fenceToken: number,
+      status: "SUCCEEDED" | "FAILED",
+      actualMicro: number,
+    ): Promise<GateDecision> {
+      const { rows } = await db.query(
+        "SELECT public.worker_agent_finish($1::uuid, $2::uuid, $3::bigint, $4::text, $5::bigint) AS result",
+        [tenantId, runId, fenceToken, status, actualMicro],
+      );
+      return decideSettled(
+        (rows[0] as { result: unknown } | undefined)?.result,
+      );
+    },
+    // Runs a dead worker left behind, across tenants whose gate passes.
+    async strandedRuns(limit: number): Promise<StrandedRun[]> {
+      const { rows } = await db.query(
+        "SELECT stranded_tenant_id::text AS tenant_id, stranded_run_id::text AS run_id FROM public.worker_stranded_runs($1::integer)",
+        [limit],
+      );
+      return rows.map((row) => {
+        const record = row as { tenant_id: unknown; run_id: unknown };
+        if (
+          typeof record.tenant_id !== "string" ||
+          typeof record.run_id !== "string"
+        ) {
+          throw new Error("stranded run lookup returned an unrecognised row");
+        }
+        return { tenantId: record.tenant_id, runId: record.run_id };
+      });
+    },
+    // Closes one stranded run after re-checking its staleness under lock. A run
+    // that is no longer stranded is a refusal, not an error.
+    async reconcileRun(tenantId: string, runId: string): Promise<GateDecision> {
+      const { rows } = await db.query(
+        "SELECT public.worker_reconcile_run($1::uuid, $2::uuid) AS result",
+        [tenantId, runId],
+      );
+      return decideSettled(
+        (rows[0] as { result: unknown } | undefined)?.result,
+      );
+    },
   };
+}
+
+export type StrandedRun = { tenantId: string; runId: string };
+
+export type AgentStart =
+  | { allowed: true; fenceToken: number; toolCount: number }
+  | { allowed: false; code: string };
+
+function decideAgentStart(result: unknown): AgentStart {
+  const body = result as Record<string, unknown> | null;
+  if (body && typeof body.code === "string") {
+    return { allowed: false, code: body.code };
+  }
+  const data = body?.data as Record<string, unknown> | undefined;
+  if (
+    data &&
+    typeof data.fenceToken === "number" &&
+    Number.isSafeInteger(data.fenceToken) &&
+    typeof data.toolCount === "number" &&
+    Number.isSafeInteger(data.toolCount) &&
+    data.toolCount >= 0
+  ) {
+    return {
+      allowed: true,
+      fenceToken: data.fenceToken,
+      toolCount: data.toolCount,
+    };
+  }
+  throw new Error("agent start returned an unrecognised decision");
+}
+
+// A reply is refused with {"code": ...} or allowed with {"data": ...}. A missing
+// or unknown reply is never read as allowed.
+function decideSettled(result: unknown): GateDecision {
+  const body = result as Record<string, unknown> | null;
+  if (body && typeof body.code === "string") {
+    return { allowed: false, code: body.code };
+  }
+  if (body && body.data !== undefined && body.data !== null) {
+    return { allowed: true };
+  }
+  throw new Error("worker call returned an unrecognised decision");
 }
 
 export type OccurrenceDecision =

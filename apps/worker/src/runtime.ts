@@ -74,7 +74,9 @@ export function startRuntime(options: RuntimeOptions) {
       async (job) => {
         const payload = parsePayload(queue, job.data);
         if (payload.runId !== undefined) {
-          const lease = await verifyLease(options.leases, payload);
+          const lease = await verifyLease(options.leases, payload, {
+            allowQueued: queue === "agent",
+          });
           // A fenced-out job is a successful no-op: it must not write run state.
           if (!lease.owned) return { fenced: lease.reason };
         }

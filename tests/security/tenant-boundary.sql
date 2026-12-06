@@ -2237,6 +2237,128 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT schedule_occurrence_check;
 
+SAVEPOINT agent_execution_check;
+RESET ROLE;
+-- The schedule savepoint above rolls back its goal, so this block owns its goal.
+INSERT INTO goal (id, tenant_id, title, objective, status, revision, created_by) VALUES
+  ('80000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000001', 'Agent execution fixture', '', 'ACTIVE', 1, '10000000-0000-4000-8000-000000000001');
+-- Runs in each stranded or live state. Their reservations are real ledger rows so
+-- settlement has something to release.
+INSERT INTO identity_session (token_hash, user_id, expires_at) VALUES
+  ('synthetic-agent-viewer', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+INSERT INTO agent_run (id, tenant_id, goal_id, status, requested_tool_keys, max_steps, reserved_micro, actual_micro, period_start, fence_token, requested_by, updated_at) VALUES
+  ('83000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '80000000-0000-4000-8000-000000000003', 'QUEUED', '[]', 1, 100000, NULL, date_trunc('month', now())::date, 0, '10000000-0000-4000-8000-000000000001', now()),
+  ('83000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', '80000000-0000-4000-8000-000000000003', 'QUEUED', '["knowledge.search"]', 1, 100000, NULL, date_trunc('month', now())::date, 0, '10000000-0000-4000-8000-000000000001', now()),
+  ('83000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000001', '80000000-0000-4000-8000-000000000003', 'RUNNING', '[]', 1, 100000, NULL, date_trunc('month', now())::date, 1, '10000000-0000-4000-8000-000000000001', now() - interval '11 minutes'),
+  ('83000000-0000-4000-8000-000000000004', '20000000-0000-4000-8000-000000000001', '80000000-0000-4000-8000-000000000003', 'QUEUED', '[]', 1, 100000, NULL, date_trunc('month', now())::date, 0, '10000000-0000-4000-8000-000000000001', now());
+INSERT INTO budget_ledger (tenant_id, period_start, period_end, entry_kind, amount_micro, agent_run_id) VALUES
+  ('20000000-0000-4000-8000-000000000001', date_trunc('month', now())::date, (date_trunc('month', now()) + interval '1 month')::date, 'RESERVE', 100000, '83000000-0000-4000-8000-000000000001'),
+  ('20000000-0000-4000-8000-000000000001', date_trunc('month', now())::date, (date_trunc('month', now()) + interval '1 month')::date, 'RESERVE', 100000, '83000000-0000-4000-8000-000000000002'),
+  ('20000000-0000-4000-8000-000000000001', date_trunc('month', now())::date, (date_trunc('month', now()) + interval '1 month')::date, 'RESERVE', 100000, '83000000-0000-4000-8000-000000000003'),
+  ('20000000-0000-4000-8000-000000000001', date_trunc('month', now())::date, (date_trunc('month', now()) + interval '1 month')::date, 'RESERVE', 100000, '83000000-0000-4000-8000-000000000004');
+
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    res jsonb;
+    tenant_a uuid := '20000000-0000-4000-8000-000000000001';
+    run_a uuid := '83000000-0000-4000-8000-000000000001';
+    run_b uuid := '83000000-0000-4000-8000-000000000002';
+    run_c uuid := '83000000-0000-4000-8000-000000000003';
+    run_d uuid := '83000000-0000-4000-8000-000000000004';
+    stranded_rows integer;
+BEGIN
+    -- A zero-tool queued run starts once at its enqueued fence; a duplicate job is refused.
+    res := public.worker_agent_start(tenant_a, run_a, 0);
+    IF res->'data'->>'fenceToken' IS DISTINCT FROM '1' OR res->'data'->>'toolCount' IS DISTINCT FROM '0' THEN
+        RAISE EXCEPTION 'Queued run did not start at fence 1: %', res;
+    END IF;
+    res := public.worker_agent_start(tenant_a, run_a, 0);
+    IF res->>'code' IS DISTINCT FROM 'FENCE_REJECTED' THEN RAISE EXCEPTION 'Duplicate start was not fenced out: %', res; END IF;
+
+    -- A zero-tool run settles SUCCEEDED and releases the unused part of its reservation.
+    res := public.worker_agent_finish(tenant_a, run_a, 1, 'SUCCEEDED', 40000);
+    IF res->'data'->>'releasedMicro' IS DISTINCT FROM '60000' THEN RAISE EXCEPTION 'Settlement did not release the unused reservation: %', res; END IF;
+    res := public.worker_agent_finish(tenant_a, run_a, 2, 'SUCCEEDED', 40000);
+    IF res->>'code' IS DISTINCT FROM 'RUN_STATE_INVALID' THEN RAISE EXCEPTION 'Settled run settled twice: %', res; END IF;
+
+    -- A run that requested a tool cannot succeed without an executor, and fails with one task per tool.
+    res := public.worker_agent_start(tenant_a, run_b, 0);
+    IF res->'data'->>'toolCount' IS DISTINCT FROM '1' THEN RAISE EXCEPTION 'Tool-bearing run did not report its tools: %', res; END IF;
+    res := public.worker_agent_finish(tenant_a, run_b, 1, 'SUCCEEDED', 0);
+    IF res->>'code' IS DISTINCT FROM 'TOOL_EXECUTION_REQUIRED' THEN RAISE EXCEPTION 'Tool-bearing run succeeded without tools: %', res; END IF;
+    res := public.worker_agent_finish(tenant_a, run_b, 1, 'FAILED', 0);
+    IF res->'data'->>'failedTasks' IS DISTINCT FROM '1' OR res->'data'->>'releasedMicro' IS DISTINCT FROM '100000' THEN
+        RAISE EXCEPTION 'Failed tool run did not record and release: %', res;
+    END IF;
+
+    -- A RUNNING run that has not moved for 11 minutes is stranded. A fresh queued run is not.
+    res := public.worker_agent_start(tenant_a, run_c, 1);
+    IF res->>'code' IS DISTINCT FROM 'RUN_NOT_QUEUED' THEN RAISE EXCEPTION 'Running run restarted: %', res; END IF;
+    SELECT count(*) INTO stranded_rows FROM public.worker_stranded_runs(50)
+    WHERE stranded_run_id = run_c AND stranded_status = 'RUNNING';
+    IF stranded_rows <> 1 THEN RAISE EXCEPTION 'Stale running run not listed as stranded'; END IF;
+    SELECT count(*) INTO stranded_rows FROM public.worker_stranded_runs(50) WHERE stranded_run_id = run_d;
+    IF stranded_rows <> 0 THEN RAISE EXCEPTION 'Fresh queued run listed as stranded'; END IF;
+    res := public.worker_reconcile_run(tenant_a, run_d);
+    IF res->>'code' IS DISTINCT FROM 'RUN_NOT_STALE' THEN RAISE EXCEPTION 'Fresh queued run reconciled: %', res; END IF;
+    res := public.worker_reconcile_run(tenant_a, run_c);
+    IF res->'data'->>'status' IS DISTINCT FROM 'FAILED' OR res->'data'->>'releasedMicro' IS DISTINCT FROM '100000' THEN
+        RAISE EXCEPTION 'Stranded running run not failed with release: %', res;
+    END IF;
+    res := public.worker_reconcile_run(tenant_a, run_c);
+    IF res->>'code' IS DISTINCT FROM 'RUN_NOT_STALE' THEN RAISE EXCEPTION 'Reconciled run reconciled twice: %', res; END IF;
+
+    -- Another tenant cannot start or settle this tenant's run.
+    res := public.worker_agent_start('90000000-0000-4000-8000-000000000009', run_d, 0);
+    IF res ? 'data' THEN RAISE EXCEPTION 'Cross-tenant start succeeded: %', res; END IF;
+
+    -- The worker role cannot read agent_task directly.
+    BEGIN
+        PERFORM 1 FROM public.agent_task LIMIT 1;
+        RAISE EXCEPTION 'Engagement worker read agent_task directly';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END $$;
+
+RESET ROLE;
+DO $$
+DECLARE
+    tasks jsonb;
+    failed_tasks integer;
+    audit_rows integer;
+BEGIN
+    SELECT count(*) INTO failed_tasks FROM agent_task
+    WHERE agent_run_id = '83000000-0000-4000-8000-000000000002' AND status = 'FAILED'
+      AND output->>'reason' = 'TOOL_EXECUTOR_NOT_IMPLEMENTED';
+    IF failed_tasks <> 1 THEN RAISE EXCEPTION 'Failed tool run has no FAILED task row'; END IF;
+
+    SELECT count(*) INTO audit_rows FROM audit_event
+    WHERE object_id = '83000000-0000-4000-8000-000000000003' AND action = 'ai.run_reconciled' AND actor_type = 'SYSTEM';
+    IF audit_rows <> 1 THEN RAISE EXCEPTION 'Reconciliation not audited once'; END IF;
+
+    -- Each run's ledger nets to what it actually keeps: 40000, 100000 and 100000 released.
+    IF (SELECT coalesce(sum(CASE WHEN entry_kind = 'RESERVE' THEN amount_micro ELSE -amount_micro END), 0)
+        FROM budget_ledger WHERE agent_run_id = '83000000-0000-4000-8000-000000000001') <> 40000 THEN
+        RAISE EXCEPTION 'Succeeded run ledger does not net to its actual cost';
+    END IF;
+    IF (SELECT coalesce(sum(CASE WHEN entry_kind = 'RESERVE' THEN amount_micro ELSE -amount_micro END), 0)
+        FROM budget_ledger WHERE agent_run_id = '83000000-0000-4000-8000-000000000003') <> 0 THEN
+        RAISE EXCEPTION 'Reconciled run reservation was not released exactly once';
+    END IF;
+
+    -- The viewer's read of tasks is tenant-bound and returns the failed task.
+    EXECUTE 'SET LOCAL ROLE demandda_identity';
+    tasks := public.workspace_ai_tasks('synthetic-agent-viewer', '20000000-0000-4000-8000-000000000001');
+    IF jsonb_array_length(tasks->'data'->'tasks') < 1 THEN RAISE EXCEPTION 'Task progress not visible to a member: %', tasks; END IF;
+    tasks := public.workspace_ai_tasks('synthetic-agent-viewer', '90000000-0000-4000-8000-000000000009');
+    IF tasks->>'code' IS DISTINCT FROM 'WORKSPACE_NOT_FOUND' THEN RAISE EXCEPTION 'Task progress leaked across tenants: %', tasks; END IF;
+    tasks := public.workspace_ai_tasks('synthetic-unknown-session', '20000000-0000-4000-8000-000000000001');
+    IF tasks->>'code' IS DISTINCT FROM 'UNAUTHENTICATED' THEN RAISE EXCEPTION 'Unknown session read task progress: %', tasks; END IF;
+    EXECUTE 'RESET ROLE';
+END $$;
+ROLLBACK TO SAVEPOINT agent_execution_check;
+
 SAVEPOINT chat_check;
 RESET ROLE;
 -- The owner_transfer savepoint rolls back the second user, so this block creates it.

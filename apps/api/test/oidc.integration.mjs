@@ -2337,6 +2337,36 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   );
   assert.match(chatStream.body, /event: end\ndata: \{"reason":"bounded"\}/);
 
+  // S4: a tool-bearing run the worker failed shows its task on the stream.
+  const member = await admin.query(
+    "SELECT user_id FROM tenant_member WHERE tenant_id = $1 AND status = 'ACTIVE' LIMIT 1",
+    [workspaceId],
+  );
+  const agentGoal = await admin.query(
+    "INSERT INTO goal (tenant_id, title, objective, created_by) VALUES ($1, 'Synthetic task goal', '', $2) RETURNING id",
+    [workspaceId, member.rows[0].user_id],
+  );
+  const agentRun = await admin.query(
+    `INSERT INTO agent_run (tenant_id, goal_id, status, requested_tool_keys, max_steps, reserved_micro, actual_micro, period_start, requested_by)
+     VALUES ($1, $2, 'FAILED', '["knowledge.search"]', 1, 0, 0, date_trunc('month', now())::date, $3) RETURNING id`,
+    [workspaceId, agentGoal.rows[0].id, member.rows[0].user_id],
+  );
+  await admin.query(
+    `INSERT INTO agent_task (tenant_id, agent_run_id, ordinal, tool_key, status, output)
+     VALUES ($1, $2, 1, 'knowledge.search', 'FAILED', '{"reason":"TOOL_EXECUTOR_NOT_IMPLEMENTED"}')`,
+    [workspaceId, agentRun.rows[0].id],
+  );
+  const taskStream = await stream(rotatedCookie, "?events=3");
+  assert.equal(taskStream.statusCode, 200);
+  assert.match(taskStream.body, /event: snapshot\ndata: \{.*"budget":\{/);
+  assert.match(
+    taskStream.body,
+    /event: agent_task\ndata: \{"tasks":\[\{.*"toolKey":"knowledge\.search","status":"FAILED"/,
+  );
+  assert.match(taskStream.body, /"reason":"TOOL_EXECUTOR_NOT_IMPLEMENTED"/);
+  assert.match(taskStream.body, /event: end\ndata: \{"reason":"bounded"\}/);
+  assert.equal((await stream(secondCookie, "?events=3")).statusCode, 404);
+
   await admin.query("UPDATE tenant SET status = 'SUSPENDED' WHERE id = $1", [
     workspaceId,
   ]);

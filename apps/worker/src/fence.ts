@@ -27,9 +27,12 @@ export type LeaseDecision =
 
 // A job may act only while it holds the run's current fence token and the run
 // is still RUNNING. A stale worker (lost lease, restarted job) is fenced out.
+// The agent queue may also see a QUEUED run at the fence the scheduler enqueued:
+// the handler starts it, and that start is the fenced transition to RUNNING.
 export async function verifyLease(
   store: LeaseStore,
   payload: JobPayload,
+  options: { allowQueued?: boolean } = {},
 ): Promise<LeaseDecision> {
   if (!payload.runId || payload.fenceToken === undefined) {
     return { owned: true };
@@ -39,7 +42,10 @@ export async function verifyLease(
   if (run.fenceToken !== payload.fenceToken) {
     return { owned: false, reason: "FENCE_REJECTED" };
   }
-  if (run.status !== "RUNNING") {
+  const runnable =
+    run.status === "RUNNING" ||
+    (options.allowQueued === true && run.status === "QUEUED");
+  if (!runnable) {
     return { owned: false, reason: "RUN_NOT_RUNNING" };
   }
   return { owned: true };

@@ -121,6 +121,24 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Withdraw window" }).click();
   await expect(page.getByText("No capacity windows declared.")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Linked resources" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("No resources are linked to this offering."),
+  ).toBeVisible();
+  const quoteForm = page.getByRole("form", { name: "Quote linked resources" });
+  await quoteForm.getByLabel("Units of plant").fill("2");
+  await quoteForm.getByLabel("Quote from").fill("2027-01-01");
+  await quoteForm.getByLabel("Quote until").fill("2027-01-08");
+  await quoteForm.getByRole("button", { name: "Quote" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Quote: no capacity" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("No linked resource covers this window."),
+  ).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.getByLabel("Start date").fill("2027-01-01");
   await page.getByLabel("End date (excluded)").fill("2027-01-08");
   await page.getByLabel("Available quantity in plant").fill("480");

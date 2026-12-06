@@ -1837,6 +1837,55 @@ BEGIN
 END $$;
 ROLLBACK TO SAVEPOINT webhook_check;
 
+SAVEPOINT capacity_bundle_check;
+RESET ROLE;
+INSERT INTO identity_session (token_hash, user_id, expires_at)
+VALUES ('synthetic-bundle-session', '10000000-0000-4000-8000-000000000001', now() + interval '1 hour');
+INSERT INTO operational_capacity (id, tenant_id, entity_id, resource_code, resource_type, name, unit_code, period_start, period_end, available_qty, verification_state)
+VALUES ('60000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000002',
+        'labour-bundle-a', 'STAFF_HOURS', 'Labour bundle A', 'HOUR', '2031-01-01T00:00:00Z', '2031-02-01T00:00:00Z', 3, 'VERIFIED'),
+       ('60000000-0000-4000-8000-000000000004', '20000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000002',
+        'labour-bundle-b', 'STAFF_HOURS', 'Labour bundle B', 'HOUR', '2031-01-01T00:00:00Z', '2031-02-01T00:00:00Z', 1, 'VERIFIED');
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    quote jsonb;
+BEGIN
+    res := public.workspace_capacity_ops('synthetic-bundle-session', '20000000-0000-4000-8000-000000000001', 'link',
+        '{"offeringId":"50000000-0000-4000-8000-000000000001","capacityId":"60000000-0000-4000-8000-000000000003","factor":"1"}'::jsonb, 'bundle-req-1');
+    IF res->'data'->>'id' IS NULL THEN RAISE EXCEPTION 'Expected first bundle link, got %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-bundle-session', '20000000-0000-4000-8000-000000000001', 'link',
+        '{"offeringId":"50000000-0000-4000-8000-000000000001","capacityId":"60000000-0000-4000-8000-000000000004","factor":"1"}'::jsonb, 'bundle-req-2');
+    IF res->'data'->>'id' IS NULL THEN RAISE EXCEPTION 'Expected second bundle link, got %', res; END IF;
+
+    quote := public.workspace_capacity_plan('synthetic-bundle-session', '20000000-0000-4000-8000-000000000001', '50000000-0000-4000-8000-000000000001',
+        '{"units":"2","from":"2031-01-05T00:00:00Z","until":"2031-01-06T00:00:00Z"}'::jsonb);
+    IF quote->'data'->'quote'->>'state' IS DISTINCT FROM 'INSUFFICIENT' THEN RAISE EXCEPTION 'Bundle quote not judged INSUFFICIENT: %', quote; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-bundle-session', '20000000-0000-4000-8000-000000000001', 'reserve',
+        '{"offeringId":"50000000-0000-4000-8000-000000000001","units":"2","from":"2031-01-05T00:00:00Z","until":"2031-01-06T00:00:00Z"}'::jsonb, 'bundle-req-3');
+    IF res->>'code' <> 'CAPACITY_INSUFFICIENT' THEN RAISE EXCEPTION 'Bundle over-reservation accepted: %', res; END IF;
+
+    res := public.workspace_capacity_ops('synthetic-bundle-session', '20000000-0000-4000-8000-000000000001', 'reserve',
+        '{"offeringId":"50000000-0000-4000-8000-000000000001","units":"1","from":"2031-01-05T00:00:00Z","until":"2031-01-06T00:00:00Z"}'::jsonb, 'bundle-req-4');
+    IF (res->'data'->>'reservations')::int <> 2 THEN RAISE EXCEPTION 'Bundle reservation did not cover both resources: %', res; END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+BEGIN
+    -- The failed two-unit reserve must leave neither window changed. Only the
+    -- one-unit reservation, one per linked resource, should be counted.
+    IF (SELECT reserved_qty FROM operational_capacity WHERE id = '60000000-0000-4000-8000-000000000003') <> 1
+       OR (SELECT reserved_qty FROM operational_capacity WHERE id = '60000000-0000-4000-8000-000000000004') <> 1 THEN
+        RAISE EXCEPTION 'Multi-resource reserve left a partial reservation';
+    END IF;
+END $$;
+ROLLBACK TO SAVEPOINT capacity_bundle_check;
+
 SAVEPOINT lease_check;
 RESET ROLE;
 SET LOCAL ROLE demandda_engagement_worker;

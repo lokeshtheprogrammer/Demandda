@@ -1244,6 +1244,167 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     404,
   );
 
+  // S2 multi-resource: one offering draws on two linked windows with factors.
+  const bundleSkus = {
+    request: `req-${runSuffix}`,
+    first: `res-a-${runSuffix}`,
+    second: `res-b-${runSuffix}`,
+  };
+  for (const [sku, name] of [
+    [bundleSkus.request, "Requested bundle"],
+    [bundleSkus.first, "Shared resource A"],
+    [bundleSkus.second, "Shared resource B"],
+  ]) {
+    const response = await offering(rotatedCookie, {
+      ...newOffering,
+      sku,
+      name,
+      unitCode: "unit",
+    });
+    assert.equal(response.statusCode, 201, response.payload);
+  }
+  const offeringIdFor = async (sku) =>
+    (await offering(rotatedCookie)).json().data.find((item) => item.sku === sku)
+      .id;
+  const requestId = await offeringIdFor(bundleSkus.request);
+  const firstId = await offeringIdFor(bundleSkus.first);
+  const secondId = await offeringIdFor(bundleSkus.second);
+  const declareFor = (offeringId, available) =>
+    app.inject({
+      url: offeringsUrl + "/" + offeringId + "/capacity",
+      method: "POST",
+      headers: {
+        cookie: rotatedCookie,
+        origin,
+        "x-csrf-token": signedIn.csrfToken,
+      },
+      payload: { from: "2027-04-01", until: "2027-05-01", available },
+    });
+  assert.equal((await declareFor(firstId, "100")).statusCode, 201);
+  assert.equal((await declareFor(secondId, "5")).statusCode, 201);
+  const windowFor = async (offeringId) =>
+    (
+      await app.inject({
+        url: offeringsUrl + "/" + offeringId + "/capacity",
+        method: "GET",
+        headers: { cookie: rotatedCookie },
+      })
+    ).json().data[0].id;
+  const firstWindow = await windowFor(firstId);
+  const secondWindow = await windowFor(secondId);
+  const linkOps = (payload) =>
+    capacityOps(rotatedCookie, signedIn.csrfToken, payload);
+  assert.equal(
+    (await linkOps({ operation: "verify", capacityId: firstWindow }))
+      .statusCode,
+    200,
+  );
+  assert.equal(
+    (await linkOps({ operation: "verify", capacityId: secondWindow }))
+      .statusCode,
+    200,
+  );
+  assert.equal(
+    (
+      await linkOps({
+        operation: "link",
+        offeringId: requestId,
+        capacityId: firstWindow,
+        factor: "2",
+      })
+    ).statusCode,
+    201,
+  );
+  assert.equal(
+    (
+      await linkOps({
+        operation: "link",
+        offeringId: requestId,
+        capacityId: secondWindow,
+        factor: "1",
+      })
+    ).statusCode,
+    201,
+  );
+  assert.equal(
+    (
+      await linkOps({
+        operation: "link",
+        offeringId: requestId,
+        capacityId: firstWindow,
+        factor: "3",
+      })
+    ).json().code,
+    "CAPACITY_LINK_EXISTS",
+  );
+  assert.equal(
+    (
+      await linkOps({
+        operation: "link",
+        offeringId: requestId,
+        capacityId: secondWindow,
+        factor: "0",
+      })
+    ).statusCode,
+    422,
+  );
+  const planFor = (query) =>
+    app.inject({
+      url:
+        workspaces +
+        "/" +
+        workspaceId +
+        "/capacity/plan?" +
+        new URLSearchParams({ offeringId: requestId, ...query }).toString(),
+      method: "GET",
+      headers: { cookie: rotatedCookie },
+    });
+  const feasible = (
+    await planFor({ units: "2", from: "2027-04-05", until: "2027-04-10" })
+  ).json().data.quote;
+  assert.equal(feasible.state, "FEASIBLE");
+  assert.deepEqual(
+    feasible.resources.map((item) => Number(item.need)).sort((a, b) => a - b),
+    [2, 4],
+  );
+  const short = (
+    await planFor({ units: "10", from: "2027-04-05", until: "2027-04-10" })
+  ).json().data.quote;
+  assert.equal(short.state, "INSUFFICIENT");
+  const reservedQty = async (capacityId) =>
+    Number(
+      (
+        await admin.query(
+          "SELECT reserved_qty::text AS qty FROM operational_capacity WHERE id = $1",
+          [capacityId],
+        )
+      ).rows[0].qty,
+    );
+  const reserved = await linkOps({
+    operation: "reserve",
+    offeringId: requestId,
+    units: "2",
+    from: "2027-04-05",
+    until: "2027-04-10",
+  });
+  assert.equal(reserved.statusCode, 201, reserved.payload);
+  assert.equal(reserved.json().data.reservations, 2);
+  assert.equal(await reservedQty(firstWindow), 4);
+  assert.equal(await reservedQty(secondWindow), 2);
+  const overbooked = await linkOps({
+    operation: "reserve",
+    offeringId: requestId,
+    units: "10",
+    from: "2027-04-05",
+    until: "2027-04-10",
+  });
+  assert.equal(overbooked.statusCode, 409);
+  assert.equal(overbooked.json().code, "CAPACITY_INSUFFICIENT");
+  // The first resource alone could cover the overbooked request; the failed
+  // reservation must not leave any of its quantity behind.
+  assert.equal(await reservedQty(firstWindow), 4);
+  assert.equal(await reservedQty(secondWindow), 2);
+
   const twinRecords = (cookie, csrf, entity, payload) =>
     app.inject({
       method: payload ? "POST" : "GET",

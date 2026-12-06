@@ -2350,7 +2350,9 @@ BEGIN
     -- The viewer's read of tasks is tenant-bound and returns the failed task.
     EXECUTE 'SET LOCAL ROLE demandda_identity';
     tasks := public.workspace_ai_tasks('synthetic-agent-viewer', '20000000-0000-4000-8000-000000000001');
-    IF jsonb_array_length(tasks->'data'->'tasks') < 1 THEN RAISE EXCEPTION 'Task progress not visible to a member: %', tasks; END IF;
+    IF tasks->'data'->'tasks' IS NULL OR jsonb_array_length(tasks->'data'->'tasks') < 1 THEN
+        RAISE EXCEPTION 'Task progress not visible to a member: %', tasks;
+    END IF;
     tasks := public.workspace_ai_tasks('synthetic-agent-viewer', '90000000-0000-4000-8000-000000000009');
     IF tasks->>'code' IS DISTINCT FROM 'WORKSPACE_NOT_FOUND' THEN RAISE EXCEPTION 'Task progress leaked across tenants: %', tasks; END IF;
     tasks := public.workspace_ai_tasks('synthetic-unknown-session', '20000000-0000-4000-8000-000000000001');

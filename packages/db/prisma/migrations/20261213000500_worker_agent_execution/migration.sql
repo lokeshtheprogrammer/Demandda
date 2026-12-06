@@ -269,6 +269,8 @@ BEGIN
   IF identity_id IS NULL THEN
     RETURN jsonb_build_object('code', 'UNAUTHENTICATED');
   END IF;
+  -- tenant_member reads are scoped to this user, as in workspace_ai.
+  PERFORM set_config('app.workspace_user_id', identity_id::text, true);
 
   SELECT m.id, t.status INTO member_id, workspace_status
   FROM public.tenant_member m

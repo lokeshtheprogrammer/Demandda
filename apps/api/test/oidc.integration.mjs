@@ -2359,10 +2359,10 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   const taskStream = await stream(rotatedCookie, "?events=3");
   assert.equal(taskStream.statusCode, 200);
   assert.match(taskStream.body, /event: snapshot\ndata: \{.*"budget":\{/);
-  assert.match(
-    taskStream.body,
-    /event: agent_task\ndata: \{"tasks":\[\{.*"toolKey":"knowledge\.search","status":"FAILED"/,
-  );
+  // jsonb orders keys by length, so the task fields are matched independently.
+  assert.match(taskStream.body, /event: agent_task\ndata: \{"tasks":\[\{/);
+  assert.match(taskStream.body, /"toolKey":"knowledge\.search"/);
+  assert.match(taskStream.body, /"status":"FAILED"/);
   assert.match(taskStream.body, /"reason":"TOOL_EXECUTOR_NOT_IMPLEMENTED"/);
   assert.match(taskStream.body, /event: end\ndata: \{"reason":"bounded"\}/);
   assert.equal((await stream(secondCookie, "?events=3")).statusCode, 404);

@@ -110,9 +110,13 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await page.getByLabel("End date (excluded)").fill("2027-01-08");
   await page.getByLabel("Available quantity in plant").fill("500.25");
   await page.getByRole("button", { name: "Save window" }).click();
-  await expect(page.getByText("Available 500.25 plant")).toBeVisible();
+  await expect(
+    page.getByText("Available 500.25 plant", { exact: true }),
+  ).toBeVisible();
   await page.reload();
-  await expect(page.getByText("Available 500.25 plant")).toBeVisible();
+  await expect(
+    page.getByText("Available 500.25 plant", { exact: true }),
+  ).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.screenshot({
     path: testInfo.outputPath("workspace-capacity.png"),

@@ -1263,12 +1263,14 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
     });
     assert.equal(response.statusCode, 201, response.payload);
   }
-  const offeringIdFor = async (sku) =>
-    (await offering(rotatedCookie)).json().data.find((item) => item.sku === sku)
-      .id;
-  const requestId = await offeringIdFor(bundleSkus.request);
-  const firstId = await offeringIdFor(bundleSkus.first);
-  const secondId = await offeringIdFor(bundleSkus.second);
+  // The list response is looked up by the unique name each offering was given.
+  const offeringIdFor = async (name) =>
+    (await offering(rotatedCookie))
+      .json()
+      .data.find((item) => item.name === name).id;
+  const requestId = await offeringIdFor("Requested bundle");
+  const firstId = await offeringIdFor("Shared resource A");
+  const secondId = await offeringIdFor("Shared resource B");
   const declareFor = (offeringId, available) =>
     app.inject({
       url: offeringsUrl + "/" + offeringId + "/capacity",

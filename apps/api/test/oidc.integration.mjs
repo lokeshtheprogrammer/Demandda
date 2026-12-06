@@ -2204,6 +2204,81 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   assert.equal(replayedWebhook.statusCode, 409);
   assert.equal(replayedWebhook.json().code, "REPLAYED");
 
+  // The same event id carrying a different payload is an alert, not a replay.
+  const conflictBody = JSON.stringify({ event: "lead.updated", id: "changed" });
+  const conflictSignature = createHmac("sha256", webhookSecret)
+    .update(`${webhookTimestamp}.${conflictBody}`)
+    .digest("hex");
+  const conflictingWebhook = await app.inject({
+    method: "POST",
+    url: "/api/v1/connectors/nritax-ai/webhooks",
+    headers: {
+      "content-type": "application/json",
+      "x-demandda-account": webhookAccount,
+      "x-demandda-event": `event-${runSuffix}`,
+      "x-demandda-timestamp": webhookTimestamp,
+      "x-demandda-signature": conflictSignature,
+    },
+    payload: conflictBody,
+  });
+  assert.equal(conflictingWebhook.statusCode, 409);
+  assert.equal(conflictingWebhook.json().code, "EVENT_HASH_CONFLICT");
+
+  // Invalid signatures and stale timestamps are refused before any SQL runs.
+  const forgedWebhook = await app.inject({
+    method: "POST",
+    url: "/api/v1/connectors/nritax-ai/webhooks",
+    headers: {
+      "content-type": "application/json",
+      "x-demandda-account": webhookAccount,
+      "x-demandda-event": `event-forged-${runSuffix}`,
+      "x-demandda-timestamp": webhookTimestamp,
+      "x-demandda-signature": "0".repeat(64),
+    },
+    payload: webhookBody,
+  });
+  assert.equal(forgedWebhook.statusCode, 401);
+  assert.equal(forgedWebhook.json().code, "BAD_SIGNATURE");
+  const staleTimestamp = String(Math.floor(Date.now() / 1000) - 3600);
+  const staleWebhook = await app.inject({
+    method: "POST",
+    url: "/api/v1/connectors/nritax-ai/webhooks",
+    headers: {
+      "content-type": "application/json",
+      "x-demandda-account": webhookAccount,
+      "x-demandda-event": `event-stale-${runSuffix}`,
+      "x-demandda-timestamp": staleTimestamp,
+      "x-demandda-signature": createHmac("sha256", webhookSecret)
+        .update(`${staleTimestamp}.${webhookBody}`)
+        .digest("hex"),
+    },
+    payload: webhookBody,
+  });
+  assert.equal(staleWebhook.statusCode, 401);
+  assert.equal(staleWebhook.json().code, "STALE_TIMESTAMP");
+
+  // A disabled connector no longer binds its account.
+  await admin.query(
+    "UPDATE connector_config SET enabled = false WHERE account_ref = $1",
+    [webhookAccount],
+  );
+  const disabledWebhook = await sendWebhook(
+    webhookAccount,
+    `event-disabled-${runSuffix}`,
+  );
+  assert.equal(disabledWebhook.statusCode, 403);
+  assert.equal(disabledWebhook.json().code, "ACCOUNT_MISMATCH");
+  await admin.query(
+    "UPDATE connector_config SET enabled = true WHERE account_ref = $1",
+    [webhookAccount],
+  );
+
+  const conflictAudit = await admin.query(
+    "SELECT count(*)::int AS count FROM audit_event WHERE tenant_id = $1 AND action = 'connector.webhook_hash_conflict'",
+    [workspaceId],
+  );
+  assert.equal(conflictAudit.rows[0].count, 1);
+
   const logout = (requestOrigin, csrf) =>
     app.inject({
       method: "POST",

@@ -17,6 +17,7 @@ const errors: Record<string, number> = {
   STALE_TIMESTAMP: 401,
   ACCOUNT_MISMATCH: 403,
   REPLAYED: 409,
+  EVENT_HASH_CONFLICT: 409,
   INVALID_WEBHOOK: 422,
 };
 

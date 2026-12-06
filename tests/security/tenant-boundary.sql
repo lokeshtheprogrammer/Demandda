@@ -1812,6 +1812,9 @@ BEGIN
     res := public.connector_webhook_accept('NRITAX_AI', 'acct-fixture-a', 'evt-1', digest);
     IF res->>'code' <> 'REPLAYED' THEN RAISE EXCEPTION 'Replayed event accepted: %', res; END IF;
 
+    res := public.connector_webhook_accept('NRITAX_AI', 'acct-fixture-a', 'evt-1', repeat('d', 64));
+    IF res->>'code' <> 'EVENT_HASH_CONFLICT' THEN RAISE EXCEPTION 'Reused event id with a new payload was not flagged: %', res; END IF;
+
     res := public.connector_webhook_accept('NRITAX_AI', 'acct-unbound', 'evt-2', digest);
     IF res->>'code' <> 'ACCOUNT_MISMATCH' THEN RAISE EXCEPTION 'Unbound account accepted: %', res; END IF;
 
@@ -1827,6 +1830,9 @@ BEGIN
     END IF;
     IF EXISTS (SELECT 1 FROM connector_webhook_receipt WHERE tenant_id = '20000000-0000-4000-8000-000000000002') THEN
         RAISE EXCEPTION 'Tenant B holds webhook receipts';
+    END IF;
+    IF (SELECT count(*) FROM audit_event WHERE tenant_id = '20000000-0000-4000-8000-000000000001' AND action = 'connector.webhook_hash_conflict' AND reason = 'EVENT_HASH_CONFLICT') <> 1 THEN
+        RAISE EXCEPTION 'Expected exactly one hash-conflict alert for tenant A';
     END IF;
 END $$;
 ROLLBACK TO SAVEPOINT webhook_check;

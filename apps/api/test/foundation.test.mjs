@@ -80,3 +80,29 @@ test("offering prices preserve integer micro precision", () => {
     assert.equal(priceMicro(invalid), undefined);
   }
 });
+
+test("API emits HSTS when APP_ORIGIN is HTTPS and respects TRUST_PROXY", async (t) => {
+  const app = await createApp({
+    NODE_ENV: "production",
+    OIDC_ISSUER: "https://fixture.example.invalid",
+    OIDC_CLIENT_ID: "fixture",
+    OIDC_CLIENT_SECRET: "fixture-only",
+    EMAIL_LOOKUP_HMAC_SECRET: "fixture-email-lookup-secret",
+    APP_ORIGIN: "https://app.example.invalid",
+    AUTH_DATABASE_URL: "postgresql://identity:fixture@127.0.0.1:1/db",
+    TRUST_PROXY: "true",
+  });
+  t.after(() => app.close());
+  await app.init();
+
+  const health = await app.inject({ url: "/api/v1/health" });
+  assert.equal(health.statusCode, 200);
+  assert.equal(
+    health.headers["strict-transport-security"],
+    "max-age=31536000; includeSubDomains",
+  );
+
+  const ready = await app.inject({ url: "/api/v1/ready" });
+  assert.equal(ready.statusCode, 503);
+  assert.equal(ready.json().code, "DATABASE_UNAVAILABLE");
+});

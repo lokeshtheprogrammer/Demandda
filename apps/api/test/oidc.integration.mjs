@@ -105,6 +105,13 @@ test("OIDC code exchange validates claims and creates revocable PostgreSQL sessi
   });
   await app.init();
   t.after(() => app.close());
+  const ready = await app.inject({ url: "/api/v1/ready" });
+  assert.equal(ready.statusCode, 200);
+  assert.deepEqual(ready.json(), {
+    status: "ready",
+    service: "demandda-api",
+    database: "ok",
+  });
 
   async function begin(prior) {
     const start = await app.inject({

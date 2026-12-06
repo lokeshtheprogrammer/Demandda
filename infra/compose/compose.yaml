@@ -39,6 +39,8 @@ services:
       EMAIL_LOOKUP_HMAC_SECRET: ${EMAIL_LOOKUP_HMAC_SECRET:-}
       AUTH_DATABASE_URL: ${AUTH_DATABASE_URL:-}
       APP_ORIGIN: ${APP_ORIGIN:-}
+      REDIS_URL: ${REDIS_URL:-}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
     ports:
       - "127.0.0.1:4000:4000"
     depends_on:
@@ -81,6 +83,20 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+  worker:
+    profiles: [application]
+    build:
+      context: ../..
+      dockerfile: infra/compose/Dockerfile
+      target: worker
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      ENGAGEMENT_WORKER_DATABASE_URL: ${ENGAGEMENT_WORKER_DATABASE_URL:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
   minio:
     profiles: [object-storage]
     build:

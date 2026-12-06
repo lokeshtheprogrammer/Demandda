@@ -36,6 +36,45 @@ These gates cannot be closed by CI and must be verified before a release decisio
 - A production database restore drill, run against a copy restored into a new database.
 - Pilot customer validation. No pilot evidence has been collected.
 
+## Production cutover checklist
+
+Status as of this revision. Nothing here has been run against production, and no production credential has been provisioned or verified.
+
+Roles and database:
+
+- Three separate PostgreSQL logins: the migration role (`MIGRATION_DATABASE_URL`), the API identity role inheriting only `demandda_identity` (`AUTH_DATABASE_URL`), and the worker role inheriting only `demandda_engagement_worker` (`ENGAGEMENT_WORKER_DATABASE_URL`). Provisioning is not verified.
+- Before any production migration, run `CREATE EXTENSION IF NOT EXISTS vector`, `pnpm db:migrate:deploy` and `pnpm test:security` against a disposable copy. Local runs of these need a PostgreSQL 16 server with pgvector, which this host does not have.
+
+Redis and identity:
+
+- `REDIS_URL` must point at managed Redis with `appendonly yes`. Compose sets this for local use only.
+- OIDC requires `OIDC_ISSUER` (HTTPS), `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `EMAIL_LOOKUP_HMAC_SECRET`, `AUTH_DATABASE_URL` and `APP_ORIGIN` (HTTPS origin). `readAuthConfig` rejects a non-HTTPS origin or issuer when `NODE_ENV=production`. Set `OIDC_ALLOW_LOCAL_HTTP=false`. Register `${APP_ORIGIN}/api/v1/auth/callback` at the provider. Registration is not verified.
+
+Object storage:
+
+- The bucket must be private and encrypted, with CORS allowing `PUT` from `APP_ORIGIN` only. Required settings: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`. Required round trip: presigned `PUT`, server SHA-256 `complete_upload`, `GET`, `DELETE`. Not verified against a real bucket.
+
+Runtime targets:
+
+- `api`, `web` and `worker` each have a Dockerfile target. The worker target runs `apps/worker/dist/main.js` (added in this revision; not built or run in CI or Compose).
+- The API `/api/v1/health` returns 200 when the process is up. `/api/v1/ready` always returns 503 `WORKSPACE_NOT_CONFIGURED`. It does not check the database or Redis, so it cannot signal readiness yet.
+- Compose defines no worker service, and the `api` and `web` services do not receive `REDIS_URL` or `ENGAGEMENT_WORKER_DATABASE_URL`. Those values must be supplied by the production platform.
+
+Not found in `apps/` and not configured in this revision:
+
+- HSTS or other security response headers.
+- `trust proxy` for the Fastify adapter, so the API does not read `X-Forwarded-*` from a reverse proxy.
+- OpenTelemetry or other tracing. The API and worker write JSON logs to the console only.
+
+Verification gates run for this revision on the local host, which has no Docker or PostgreSQL:
+
+- Passed: `pnpm format:check`, `pnpm lint`, `pnpm db:validate`, `pnpm db:generate`, `pnpm typecheck`, `pnpm test`, `pnpm build`.
+- Not run here: `pnpm db:migrate:deploy`, `pnpm test:security`, the OIDC integration suite, `bash scripts/backup-restore-drill.sh` (it needs Docker), and `bash infra/compose/smoke.sh` (it needs Docker).
+
+Rollback:
+
+- Roll back the application image to the previous tag. The migrations in the repository are not paired with reverse scripts. Before a deploy that applies migrations, take a dump with the migration role. If the new schema must be reverted, restore that dump into a new database and point the application at it after the security SQL passes. This procedure has not been drilled.
+
 ## Feature flags
 
 P1/S7 and P2/S8 flags stay OFF. Do not enable them until their gates are documented as passed.

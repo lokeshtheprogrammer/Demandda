@@ -29,3 +29,8 @@ WORKDIR /app/apps/web
 USER node
 EXPOSE 3000
 CMD ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0"]
+
+FROM build AS worker
+ENV NODE_ENV=production
+USER node
+CMD ["node", "apps/worker/dist/main.js"]

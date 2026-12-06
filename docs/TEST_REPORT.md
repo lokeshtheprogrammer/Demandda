@@ -274,3 +274,12 @@ What the green runs cover:
 - The authenticated browser journey: the discover card shows "the economics changed" after a new economics version, and "Re-score all stale" clears it; the assistant page shows the empty task-progress state.
 
 Known gaps for these slices are in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md): re-scoring is user-triggered, zero-tool runs are the only runs that succeed, and the scheduler loop has not run end to end against live Redis and Postgres.
+
+## Production readiness check (local host, unverified against production)
+
+Run on the local Windows host with Node 26.13.0 and pnpm 11.25.0. Docker and PostgreSQL are unavailable here, so the database and container gates were not run.
+
+- Passed: `pnpm format:check`, `pnpm lint`, `pnpm db:validate`, `pnpm db:generate`, `pnpm typecheck`, `pnpm test`, `pnpm build` (exit 0).
+- Not run here: `pnpm db:migrate:deploy`, `pnpm test:security`, the OIDC integration suite, `scripts/backup-restore-drill.sh`, `infra/compose/smoke.sh`. These run in hosted CI and need a disposable PostgreSQL 16 with pgvector and Docker.
+- Added: a `worker` Dockerfile target that runs `apps/worker/dist/main.js`. It is not built by CI or Compose yet.
+- Production credentials, OIDC registration, the S3 bucket, NRITAX.AI and the pilot gates were not verified. See the cutover checklist in `docs/DEPLOYMENT_RUNBOOK.md`.

@@ -191,7 +191,7 @@ Hosted CI passed at `15d84dc` (run [47080370829](https://github.com/lokeshthepro
 
 Known limits: the worker's handlers do not yet write to the database and no Postgres lease store is wired, so a run-bearing job fails closed in production; live updates are polled every two seconds and are not event-pushed; the chat and task streams are not built; the stream is not exercised for live changes in a browser test, only its snapshot and boundaries.
 
-The S3 continuation below supersedes the earlier statement that no capacity-window gate exists. Persisted demand windows and re-scoring after changed inputs remain pending.
+The S3 continuation below supersedes the earlier statement that no capacity-window gate exists. Persisted demand windows are verified in the S3 windows section below; re-scoring after changed inputs remains pending.
 
 ## S5 and S6 verification
 
@@ -211,13 +211,13 @@ Evidence by area:
 - Engagement: OIDC suite (401, forged CSRF 403, invalid operation 422, lead and draft creation, dispatch gated 409) and security SQL for the pipeline, consent gating, separation of duties, approval gate, connector verification, kill switch, outbox claims, backoff, unknown outcomes and reconciliation.
 - Data requests: security SQL covers a forged session, reviewer refusal, cross-tenant refusal, export, duplicate deletion refusal, cooling-off refusal, cancel, direct table access refusal for the identity role, execution after the cooling-off period, and five privacy audit rows. OIDC suite covers 401, forged CSRF 403, invalid request 422, export 200, scheduling 201, duplicate 409, early execution 409 and cancel 200.
 - Commercial analytics: 12 domain unit tests cover known and unknown sources in exact micro-units, the currency filter, reconciliation state and formula-safe CSV. Security SQL refuses forged sessions and cross-tenant reads and checks that no personal field is returned. OIDC suite covers 401, invalid currency 422, the JSON summary and CSV headers.
-- Demo workspaces: the seed runs in CI and is idempotent. The OIDC suite asserts demo_mode false for a real workspace. The banner is not asserted in a browser.
+- Demo workspaces: the seed runs in CI and is idempotent. The OIDC suite asserts demo_mode false for a real workspace. The banner is asserted in the authenticated Playwright journey (`workspaces.spec.ts`), which passed in hosted CI at `f0c52f8` (run `47607390323`).
 - Responsive and accessibility: the authenticated E2E checks the pages its journey visits at 360, 390, 768, 1024, 1440 and 1920 px, with no horizontal page scroll and no axe violations tagged wcag2a, wcag2aa, wcag21aa or wcag22aa.
 - Backup and restore: see the runbook for the observed drill values.
 
 Local gates were run for the code: format check, lint, db:validate, db:generate, typecheck, build and unit tests. The security SQL and OIDC suite need PostgreSQL and ran only in CI.
 
-Known limits: no pilot evidence is collected; the outbox worker loop is not run against a live database in CI; the demo banner is not browser-tested; the six-width check covers only the pages in the E2E journey.
+Known limits: no pilot evidence is collected; the outbox worker loop is not run against a live database in CI; the six-width check covers only the pages in the E2E journey. The demo banner is browser-tested in the authenticated journey (run `47607390323` at `f0c52f8`).
 
 ## S2 T-13 website ingestion continuation
 
@@ -232,3 +232,19 @@ The API obtains a tenant-scoped capacity quote when a match request includes uni
 ## Hybrid migration and security regression
 
 Run `47170135650` failed because the wrapper expression lost pgvector's dimension typmod (`column does not have dimensions`), so migration deployment aborted and the subsequent security test was skipped. Commit `fd080d5` restored an explicit `vector(384)` cast at the indexed and ordered expressions. Hosted run `47171746767` passed `db:migrate:deploy`, `test:security`, and `prisma migrate diff --exit-code`, confirming both the HNSW index and Prisma schema remain consistent.
+
+## S3 demand windows and capability links verification
+
+Hosted CI run `47284698020` passed at `89afab2`. The first push (`cb6d5d8`, run `47280663526`) was green for the S2 code but its Prisma drift check failed on the new `opportunity_score_revision` table, which had no model; `89afab2` added the model and the run passed.
+
+Covered: persisted requested units and a UTC window on each match, with check constraints for positive units, `window_end` after `window_start`, and a span of at most 366 days; a `capacity_state` recorded per match; capability-to-offering links with a partial unique index on active links; append-only `opportunity_score_revision` history protected by triggers; `link_capability`, `unlink_capability` and `record_rescore` operations, each writing audit rows. The security SQL block `discover_window_check`, the OIDC block and the authenticated Playwright test (the "Capability capacity links" heading) all passed in that run.
+
+Not built or not verified: automatic re-scoring from Twin, offering, fact, capacity or economics changes. Staleness is computed on read for `SIGNAL_REVISED`, `SCORING_CONFIG_CHANGED`, `EVIDENCE_CHANGED` and `TARGET_CHANGED`. `CAPACITY_CHANGED` is never produced. Matches scored before revision history existed have no basis and are never reported stale. The partial unique index is not represented in Prisma.
+
+## S4 T-23 webhook hash-conflict verification
+
+A connector event ID reused with a different payload is refused as `EVENT_HASH_CONFLICT` (409) and recorded as the `connector.webhook_hash_conflict` audit alert. An identical redelivery is still refused as `REPLAYED`. The OIDC suite also covers a forged signature (401 `BAD_SIGNATURE`), a stale timestamp (401 `STALE_TIMESTAMP`), and a disabled connector binding (403 `ACCOUNT_MISMATCH`).
+
+Hosted CI run `47606964832` at `f88ee1c` failed in `pnpm test:security`: the guard role had no audit insert policy for the new alert action. Migration `20261213000300_connector_webhook_alert_policy` added one narrow policy, and run `47607390323` passed at `f0c52f8`.
+
+Not verified: provider-specific delivery and reconciliation, so T-23 stays IN_PROGRESS.

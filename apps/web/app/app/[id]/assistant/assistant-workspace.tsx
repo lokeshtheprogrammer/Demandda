@@ -49,6 +49,16 @@ export type AiData = {
   tools: AiTool[];
 };
 
+export type AgentTask = {
+  id: string;
+  runId: string;
+  ordinal: number;
+  toolKey: string;
+  status: "PLANNED" | "RUNNING" | "DONE" | "FAILED";
+  output: { reason?: string };
+  createdAt: string;
+};
+
 export type ChatProposal = {
   id: string;
   kind: "CREATE_GOAL" | "ARCHIVE_GOAL";
@@ -139,6 +149,7 @@ export function AiWorkspace({ id, csrf, canEdit, canGovern, data }: Props) {
   const [cadence, setCadence] = useState<"DAILY" | "WEEKLY">("DAILY");
   const [startAt, setStartAt] = useState("");
   const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [chatBody, setChatBody] = useState("");
   const [proposeGoal, setProposeGoal] = useState(false);
   const [proposalTitle, setProposalTitle] = useState("");
@@ -179,6 +190,12 @@ export function AiWorkspace({ id, csrf, canEdit, canGovern, data }: Props) {
         messages: ChatMessage[];
       };
       setChat(payload.messages);
+    });
+    source.addEventListener("agent_task", (event) => {
+      const payload = JSON.parse((event as MessageEvent).data) as {
+        tasks: AgentTask[];
+      };
+      setTasks(payload.tasks);
     });
     source.addEventListener("end", () => {
       source.close();
@@ -739,6 +756,20 @@ export function AiWorkspace({ id, csrf, canEdit, canGovern, data }: Props) {
                 ? `, actual ${micro(run.actualMicro)}`
                 : ""}
               . Started {when(run.createdAt)}.
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section aria-labelledby="tasks-heading" className="discover-panel">
+        <h2 id="tasks-heading">Task progress</h2>
+        {tasks.length === 0 ? <p>No task progress yet.</p> : null}
+        <ol>
+          {tasks.map((task) => (
+            <li key={task.id}>
+              <strong>{task.status.toLowerCase()}</strong>: {task.toolKey}, step{" "}
+              {task.ordinal}
+              {task.output.reason ? ` (${task.output.reason})` : ""}.
             </li>
           ))}
         </ol>

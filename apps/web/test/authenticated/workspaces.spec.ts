@@ -318,6 +318,23 @@ test("OIDC users can create and switch workspaces and sign out", async ({
   await expect(drawer.getByText("Lobby scale does not match")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
+  // A new economics version after scoring makes the match stale; re-scoring clears it.
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
+  await page.getByRole("link", { name: "View business economics" }).click();
+  await page.getByLabel("Currency").fill("INR");
+  await page.getByLabel("Unit cost in micro-units").fill("2000000");
+  await page.getByLabel("Valid from").fill("2031-03-01T00:00");
+  await page.getByLabel("Valid until").fill("2031-04-01T00:00");
+  await page.getByRole("button", { name: "Save economics" }).click();
+  await expect(page.getByText("Unit cost: 2.000000")).toBeVisible();
+  await page.getByRole("link", { name: "Workspace", exact: true }).click();
+  await page.getByRole("link", { name: "Discover demand" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Demand discovery" }),
+  ).toBeVisible();
+  await expect(page.getByText("the economics changed").first()).toBeVisible();
+  await page.getByRole("button", { name: /Re-score all stale/ }).click();
+  await expect(page.getByText("the economics changed")).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: "Capability capacity links" }),
   ).toBeVisible();
@@ -418,6 +435,11 @@ test("OIDC users can create and switch workspaces and sign out", async ({
     "above the remaining monthly budget",
   );
   await expect(page.getByText(/^Refused: over budget for /)).toBeVisible();
+  // Task progress arrives on the live stream; nothing has run a tool yet.
+  await expect(
+    page.getByRole("heading", { name: "Task progress" }),
+  ).toBeVisible();
+  await expect(page.getByText("No task progress yet.")).toBeVisible();
 
   // Chat: a member posts a message and proposes a goal, which stays pending.
   // The proposer cannot approve it, and the refusal is shown in the page.

@@ -106,3 +106,28 @@ test("API emits HSTS when APP_ORIGIN is HTTPS and respects TRUST_PROXY", async (
   assert.equal(ready.statusCode, 503);
   assert.equal(ready.json().code, "DATABASE_UNAVAILABLE");
 });
+
+test("background re-scoring routes fail closed without a session", async (t) => {
+  const app = await createApp();
+  t.after(() => app.close());
+  await app.init();
+  const workspace = "20000000-0000-4000-8000-000000000001";
+  const match = "30000000-0000-4000-8000-000000000001";
+
+  const status = await app.inject({
+    url: `/api/v1/workspaces/${workspace}/discover/rescore`,
+  });
+  assert.equal(status.statusCode, 401);
+
+  const history = await app.inject({
+    url: `/api/v1/workspaces/${workspace}/discover/rescore/history/${match}`,
+  });
+  assert.equal(history.statusCode, 401);
+
+  const request = await app.inject({
+    method: "POST",
+    url: `/api/v1/workspaces/${workspace}/discover/rescore`,
+    payload: { operation: "request" },
+  });
+  assert.equal(request.statusCode, 401);
+});

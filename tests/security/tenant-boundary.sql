@@ -2330,7 +2330,7 @@ DECLARE
 BEGIN
     SELECT count(*) INTO failed_tasks FROM agent_task
     WHERE agent_run_id = '83000000-0000-4000-8000-000000000002' AND status = 'FAILED'
-      AND output->>'reason' = 'TOOL_EXECUTOR_NOT_IMPLEMENTED';
+      AND output->>'reason' = 'TOOL_NOT_RUN';
     IF failed_tasks <> 1 THEN RAISE EXCEPTION 'Failed tool run has no FAILED task row'; END IF;
 
     SELECT count(*) INTO audit_rows FROM audit_event

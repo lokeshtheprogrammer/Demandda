@@ -56,6 +56,23 @@ export type HandlerDeps = {
   ) => Promise<OccurrenceDecision>;
   // Puts one agent job on the agent queue, keyed so BullMQ dedupes it.
   enqueueAgent?: (jobId: string, data: JobPayload) => Promise<void>;
+  // Runs one tenant's background re-score. Absent when the worker DB is not
+  // set: a rescore job then fails closed.
+  rescore?: (payload: JobPayload) => Promise<void>;
+  // Executes a started, tool-bearing run's tools. Absent when the worker DB is
+  // not set: such runs then fail closed as before.
+  executeTools?: (
+    tenantId: string,
+    runId: string,
+    fenceToken: number,
+  ) => Promise<
+    | { status: "SUCCEEDED"; recorded: number; awaitingApproval: number }
+    | { status: "FAILED"; code: string; recorded: number }
+    | { status: "ABANDONED"; code: string }
+  >;
+  // Polls one discovery source (payload.targetId). Absent when the worker DB is
+  // not set: a poll job then fails closed.
+  pollSource?: (payload: JobPayload) => Promise<void>;
   log: (event: Record<string, unknown>) => void;
 };
 
@@ -141,7 +158,27 @@ export function buildHandlers(deps: HandlerDeps): Handlers {
       });
       return;
     }
-    const failed = started.toolCount > 0;
+    let failed = started.toolCount > 0;
+    let reason: string | undefined = failed
+      ? "TOOL_EXECUTOR_NOT_IMPLEMENTED"
+      : undefined;
+    if (started.toolCount > 0 && deps.executeTools) {
+      const outcome = await deps.executeTools(
+        tenant,
+        payload.runId,
+        started.fenceToken,
+      );
+      if (outcome.status === "ABANDONED") {
+        // Another worker owns the run now; it must not be settled from here.
+        deps.log({
+          event: "agent_run_abandoned",
+          code: outcome.code,
+        });
+        return;
+      }
+      failed = outcome.status === "FAILED";
+      reason = outcome.status === "FAILED" ? outcome.code : undefined;
+    }
     const settled = await deps.agent.finish(
       tenant,
       payload.runId,
@@ -160,7 +197,7 @@ export function buildHandlers(deps: HandlerDeps): Handlers {
     deps.log({
       event: "agent_run_settled",
       status: failed ? "FAILED" : "SUCCEEDED",
-      reason: failed ? "TOOL_EXECUTOR_NOT_IMPLEMENTED" : undefined,
+      reason,
       toolCount: started.toolCount,
     });
   };
@@ -199,8 +236,41 @@ export function buildHandlers(deps: HandlerDeps): Handlers {
     dispatch: outbox,
     reconcile,
     agent,
-    discovery: runBearing("discovery"),
-    ingestion: runBearing("ingestion"),
+    // Background re-scoring runs on the discovery queue. Every other discovery
+    // job still fails closed until its handler exists.
+    discovery: async (job) => {
+      if (job.name !== "rescore" || job.payload.runId !== undefined) {
+        return runBearing("discovery")(job);
+      }
+      const trigger = job.payload.expectedHashOrVersion ?? "SCHEDULED";
+      if (trigger !== "SCHEDULED" && trigger !== "EVENT") {
+        throw new UnrecoverableError("discovery: unknown rescore trigger");
+      }
+      if (await refusedBy("discovery", job.payload)) return;
+      if (!deps.rescore) {
+        throw new UnrecoverableError(
+          "discovery: rescore needs the worker database",
+        );
+      }
+      await deps.rescore(job.payload);
+    },
+    // Discovery source polls run on the ingestion queue. Every other ingestion
+    // job still fails closed until its handler exists.
+    ingestion: async (job) => {
+      if (job.name !== "poll_source" || job.payload.runId !== undefined) {
+        return runBearing("ingestion")(job);
+      }
+      if (job.payload.targetId === undefined) {
+        throw new UnrecoverableError("ingestion: poll_source needs a targetId");
+      }
+      if (await refusedBy("ingestion", job.payload)) return;
+      if (!deps.pollSource) {
+        throw new UnrecoverableError(
+          "ingestion: poll_source needs the worker database",
+        );
+      }
+      await deps.pollSource(job.payload);
+    },
     scheduler: async ({ payload }) => {
       if (await refusedBy("scheduler", payload)) return;
       if (!deps.dueSchedules || !deps.enqueueOccurrence || !deps.enqueueAgent) {

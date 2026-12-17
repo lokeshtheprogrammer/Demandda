@@ -334,6 +334,9 @@ export function DiscoverWorkspace({
       expectedRevision: signal.revision,
       title: String(fields.get("title") ?? ""),
       summary: String(fields.get("summary") ?? ""),
+      // The revise form does not edit the observed date; the API requires it,
+      // so the signal keeps its original one.
+      observedAt: signal.observedAt,
       ...(reference ? { sourceReference: reference } : {}),
       ...extra.body,
     });

@@ -75,10 +75,25 @@ export default async function WorkspaceHome({
         <Link href={`/app/${id}/discover`}>Discover demand</Link>
       </p>
       <p>
+        <Link href={`/app/${id}/sources`}>
+          Demand sources and discovered demand
+        </Link>
+      </p>
+      <p>
         <Link href={`/app/${id}/assistant`}>AI employee</Link>
       </p>
       <p>
+        <Link href={`/app/${id}/agent`}>
+          AI employee tools, drafts and approvals
+        </Link>
+      </p>
+      <p>
         <Link href={`/app/${id}/engagement`}>Engagement</Link>
+      </p>
+      <p>
+        <Link href={`/app/${id}/outreach`}>
+          Outreach channels and deliveries
+        </Link>
       </p>
       <p>
         <Link href={`/app/${id}/privacy`}>Privacy</Link>

@@ -16,7 +16,7 @@ export function priceMicro(value: unknown): bigint | undefined {
   return amount <= maxMicro ? amount : undefined;
 }
 
-function parseOffering(body: unknown) {
+export function parseOffering(body: unknown) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return;
   const {
     sku,

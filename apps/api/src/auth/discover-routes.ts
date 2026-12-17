@@ -1,11 +1,6 @@
 import type { FastifyAdapter } from "@nestjs/platform-fastify";
-import {
-  capacityRequirement,
-  capacityStates,
-  evaluateFeasibility,
-  scoreOpportunity,
-  type Requirement,
-} from "@demandda/domain/matching";
+import { capacityStates } from "@demandda/domain/matching";
+import { assessOpportunity } from "@demandda/domain/opportunity-scoring";
 import { digest, type IdentityStore } from "./store.js";
 import { readSessionCookie, validCsrf } from "./session-cookie.js";
 
@@ -123,32 +118,6 @@ function parseOperation(body: unknown) {
       return;
   }
   return { operation: operation as Operation, payload };
-}
-
-function clamp01(value: number) {
-  return Math.min(1, Math.max(0, value));
-}
-
-// Freshness: full credit within 30 days, none after a year, linear between.
-function freshnessScore(observedAt: string, now: Date) {
-  const ageDays = (now.getTime() - Date.parse(observedAt)) / 86_400_000;
-  if (!Number.isFinite(ageDays)) return 0;
-  if (ageDays <= 30) return 1;
-  if (ageDays >= 365) return 0;
-  return clamp01(1 - (ageDays - 30) / 335);
-}
-
-// Commercial fit: share of distinct signal words (four or more letters or
-// digits) that also appear in the offering or capability text.
-function commercialFit(signalText: string, targetText: string) {
-  const words = (text: string) =>
-    new Set(text.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []);
-  const signal = words(signalText);
-  if (signal.size === 0) return 0;
-  const target = words(targetText);
-  let shared = 0;
-  for (const word of signal) if (target.has(word)) shared++;
-  return shared / signal.size;
 }
 
 export function registerDiscover(
@@ -385,46 +354,14 @@ function parseDemand(
   return { units: requestedUnits, from: windowStart, until: windowEnd };
 }
 
-// Feasibility and fit are computed here once, for both a new match and a
-// re-score, from the facts the guarded context returned.
+// Feasibility and fit come from the shared domain module, so the API and the
+// background re-scoring worker produce identical results from the same facts.
 function scoreMatch(
   found: MatchContext,
   capacityState: CapacityState | null,
   now: Date,
 ) {
-  const requirements: Requirement[] = [
-    {
-      key:
-        found.target.kind === "OFFERING"
-          ? "offering.active"
-          : "capability.active",
-      required: true,
-      state: "VERIFIED",
-      satisfied: found.target.isActive,
-    },
-  ];
-  if (capacityState !== null) {
-    requirements.push(capacityRequirement(capacityState));
-  }
-  const feasibility = evaluateFeasibility(requirements);
-  const inputs = {
-    evidenceCoverage: clamp01(found.evidenceCount / 3),
-    freshness: freshnessScore(found.signal.observedAt, now),
-    commercialFit: commercialFit(
-      `${found.signal.title} ${found.signal.summary}`,
-      `${found.target.name} ${found.target.category} ${found.target.description}`,
-    ),
-  };
-  const fitScore = scoreOpportunity({
-    ...inputs,
-    feasibility: feasibility.status,
-    weights: {
-      evidence: found.scoring.evidenceBps,
-      freshness: found.scoring.freshnessBps,
-      commercial: found.scoring.commercialBps,
-    },
-  });
-  return { requirements, feasibility, inputs, fitScore };
+  return assessOpportunity(found, capacityState, now);
 }
 
 // The API is the only producer of fit scores and feasibility: it reads the
@@ -602,4 +539,42 @@ async function rescoreMatches(
   } catch {
     return reply.code(503).send({ code: "DISCOVER_SERVICE_UNAVAILABLE" });
   }
+}
+
+/**
+ * Records a new match exactly as the discover route does, for callers that are
+ * not replying directly (promoting a discovered signal). Returns the status and
+ * body the route would have sent.
+ */
+export async function recordNewMatch(
+  store: IdentityStore,
+  session: string,
+  workspaceId: string,
+  payload: Record<string, unknown>,
+  requestId: string,
+): Promise<{ status: number; body: unknown }> {
+  const captured = { status: 500, body: undefined as unknown };
+  const reply: Reply = {
+    code: (status: number) => ({
+      send: (body: unknown) => {
+        captured.status = status;
+        captured.body = body;
+        return body;
+      },
+    }),
+  };
+  await createMatch(reply, store, session, workspaceId, payload, requestId);
+  return captured;
+}
+
+/** Calls the guarded discover function as a member, for sibling route modules. */
+export async function discoverCall(
+  store: IdentityStore,
+  session: string,
+  workspaceId: string,
+  operation: string,
+  payload: unknown,
+  requestId: string | null,
+): Promise<Result> {
+  return call(store, session, workspaceId, operation, payload, requestId);
 }

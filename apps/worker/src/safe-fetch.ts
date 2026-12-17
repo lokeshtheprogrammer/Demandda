@@ -51,6 +51,12 @@ export interface SafeFetchOptions {
   maxBytes?: number;
   maxRedirects?: number;
   timeoutMs?: number;
+  /**
+   * Extra request headers (for example an API key for a licensed provider).
+   * They are sent only to the original host: a redirect to another host drops
+   * them, so a credential can never follow a redirect to a third party.
+   */
+  extraHeaders?: Record<string, string>;
 }
 
 export interface SafeFetchResult {
@@ -137,6 +143,7 @@ async function fetchHops(
   signal: AbortSignal,
 ): Promise<SafeFetchResult> {
   let current = url;
+  let originHost: string | null = null;
   for (let hop = 0; ; hop += 1) {
     const judged = assessUrl(current);
     if (!judged.ok)
@@ -152,11 +159,17 @@ async function fetchHops(
       throw new SafeFetchError("BLOCKED_ADDRESS", resolution.range);
 
     const target = new URL(judged.href);
+    // Credentials stay with the original origin (scheme, host and port) and
+    // are never sent over plain HTTP.
+    originHost ??= target.origin;
+    const sameOrigin =
+      target.origin === originHost && target.protocol === "https:";
     const response = await options.request({
       url: target,
       address: addresses[0],
       port: judged.port,
       headers: {
+        ...(sameOrigin ? options.extraHeaders : {}),
         accept: "*/*",
         "accept-encoding": "identity",
         "user-agent": "demandda-fetcher/1",
@@ -203,6 +216,7 @@ export async function safeFetch(
     maxBytes = 2_000_000,
     maxRedirects = 3,
     timeoutMs = 10_000,
+    extraHeaders = {},
   }: SafeFetchOptions = {},
 ): Promise<SafeFetchResult> {
   const controller = new AbortController();
@@ -217,7 +231,7 @@ export async function safeFetch(
     return await Promise.race([
       fetchHops(
         url,
-        { resolve, request, maxBytes, maxRedirects },
+        { resolve, request, maxBytes, maxRedirects, extraHeaders },
         controller.signal,
       ),
       timeout,

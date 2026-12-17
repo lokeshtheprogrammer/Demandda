@@ -719,3 +719,174 @@ h3 {
   width: 100%;
   height: 1rem;
 }
+
+/* Background re-scoring panel on the discover page. */
+.rescore-summary {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  margin: 0;
+}
+.rescore-summary dt {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.rescore-summary dd {
+  margin: 4px 0 0;
+  font-weight: 600;
+}
+.rescore-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.rescore-table-wrap {
+  overflow-x: auto;
+}
+.rescore-runs {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+.rescore-runs th,
+.rescore-runs td {
+  border-bottom: 1px solid var(--border);
+  padding: 8px;
+  text-align: left;
+  white-space: nowrap;
+}
+.rescore-runs th {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+.rescore-match-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.rescore-match-row > span:first-child {
+  flex: 1 1 240px;
+  font-weight: 600;
+}
+.rescore-when {
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
+}
+.rescore-history ol {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+.rescore-history li {
+  display: grid;
+  gap: 2px;
+}
+.rescore-history span {
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
+}
+
+/* Demand sources page. */
+.sources-feed,
+.sources-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sources-feed {
+  display: grid;
+  gap: 12px;
+}
+.sources-item {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.sources-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.sources-item-head h3 {
+  margin: 0;
+  font-size: 1.0625rem;
+}
+.sources-confidence {
+  flex: none;
+  font-weight: 700;
+  color: var(--info);
+  background: var(--info-bg);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+.sources-meta {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+.sources-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sources-chips li {
+  background: var(--surface-muted);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 0.875rem;
+}
+.sources-matches {
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 0;
+}
+.sources-matches label,
+.sources-terms {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.sources-terms {
+  grid-column: 1 / -1;
+}
+.sources-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* AI employee approvals page. */
+.agent-preview {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+.agent-preview p,
+.agent-preview dd {
+  margin: 0;
+}
+.agent-preview dt {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.agent-preview pre,
+.sources-item pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}

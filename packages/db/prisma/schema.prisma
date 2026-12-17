@@ -143,6 +143,15 @@ model Tenant {
   dispatchAuthorizations   DispatchAuthorization[]
   outboxEvents             OutboxEvent[]
   dataRequests DataRequest[]
+  rescorePolicy            DiscoverRescorePolicy?
+  rescoreRuns              DiscoverRescoreRun[]
+  demandSources            DemandSource[]
+  discoveredSignals        DiscoveredSignal[]
+  sourcePollRuns           SourcePollRun[]
+  agentArtifacts           AgentArtifact[]
+  toolApprovals            ToolApprovalRequest[]
+  outreachSuppressions     OutreachSuppression[]
+  outreachDeliveryEvents   OutreachDeliveryEvent[]
 
   @@map("tenant")
 }
@@ -258,6 +267,7 @@ model TenantMember {
   agentMessages AgentMessage[]
   proposedAgentProposals AgentProposal[] @relation("ProposalProposer")
   decidedAgentProposals AgentProposal[] @relation("ProposalDecider")
+  decidedToolApprovals ToolApprovalRequest[] @relation("ToolApprovalDecider")
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -589,6 +599,13 @@ model ConnectorConfig {
   updatedBy     String    @map("updated_by") @db.Uuid
   updatedAt     DateTime  @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
   accountRef    String?   @map("account_ref") @db.VarChar(128)
+  // Phase 4 channel settings. credentialRef names a worker environment
+  // variable; the credential itself is never stored.
+  credentialRef  String?  @map("credential_ref") @db.VarChar(48)
+  senderIdentity String?  @map("sender_identity") @db.VarChar(200)
+  hourlyLimit    Int      @default(20) @map("hourly_limit")
+  dailyLimit     Int      @default(100) @map("daily_limit")
+  settings       Json     @default("{}")
   tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@id([tenantId, provider])
@@ -746,8 +763,11 @@ model OutboxEvent {
   lastError              String?   @map("last_error") @db.VarChar(300)
   createdAt              DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
   updatedAt              DateTime  @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+  provider               String?   @db.VarChar(32)
+  recipientHash          String?   @map("recipient_hash") @db.Char(64)
   tenant                 Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   dispatch               DispatchAuthorization @relation(fields: [tenantId, dispatchAuthorizationId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  deliveryEvents         OutreachDeliveryEvent[]
 
   @@unique([tenantId, dispatchAuthorizationId])
   @@unique([tenantId, id])
@@ -755,6 +775,46 @@ model OutboxEvent {
   @@map("outbox_event")
 }
 
+
+// A recipient who must not be contacted on a channel. Only a hash of the
+// normalised address is stored, with a masked hint for people.
+model OutreachSuppression {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  channel       String    @db.VarChar(12)
+  recipientHash String    @map("recipient_hash") @db.Char(64)
+  addressHint   String    @default("") @map("address_hint") @db.VarChar(80)
+  reason        String    @db.VarChar(16)
+  source        String    @db.VarChar(120)
+  createdBy     String?   @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  liftedAt      DateTime? @map("lifted_at") @db.Timestamptz
+  liftedBy      String?   @map("lifted_by") @db.Uuid
+  liftReason    String?   @map("lift_reason") @db.VarChar(300)
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@map("outreach_suppression")
+}
+
+// Delivery receipts, opt-outs, unsubscribes and manual sends (append-only).
+model OutreachDeliveryEvent {
+  id                String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String       @map("tenant_id") @db.Uuid
+  outboxId          String?      @map("outbox_id") @db.Uuid
+  channel           String       @db.VarChar(12)
+  event             String       @db.VarChar(16)
+  providerReference String?      @map("provider_reference") @db.VarChar(120)
+  detail            String       @default("") @db.VarChar(300)
+  occurredAt        DateTime     @map("occurred_at") @db.Timestamptz
+  recordedAt        DateTime     @default(dbgenerated("clock_timestamp()")) @map("recorded_at") @db.Timestamptz
+  tenant            Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  outbox            OutboxEvent? @relation(fields: [tenantId, outboxId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, recordedAt], map: "outreach_delivery_event_tenant_idx")
+  @@map("outreach_delivery_event")
+}
 
 model KnowledgeChunk {
   id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -790,6 +850,7 @@ model DemandSignal {
   tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   revisions       DemandSignalRevision[]
   matches         OpportunityMatch[]
+  discovered      DiscoveredSignal[]
 
   @@unique([tenantId, id])
   @@index([tenantId, observedAt], map: "demand_signal_tenant_id_observed_at_idx")
@@ -844,6 +905,7 @@ model OpportunityMatch {
   windowStart      DateTime? @map("window_start") @db.Timestamptz
   windowEnd        DateTime? @map("window_end") @db.Timestamptz
   capacityState    String   @default("NOT_REQUESTED") @map("capacity_state") @db.VarChar(24)
+  lastEvaluatedAt  DateTime? @map("last_evaluated_at") @db.Timestamptz
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   signal           DemandSignal @relation(fields: [tenantId, demandSignalId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
@@ -877,10 +939,15 @@ model OpportunityScoreRevision {
   reasons            Json     @default("[]")
   requirements       Json     @default("[]")
   scoreInputs        Json     @map("score_inputs")
-  actorId            String   @map("actor_id") @db.Uuid
+  actorId            String?  @map("actor_id") @db.Uuid
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
   economicsBasis     String?  @map("economics_basis")
   factBasis          String?  @map("fact_basis")
+  actorType          String   @default("MEMBER") @map("actor_type") @db.VarChar(8)
+  triggerKind        String   @default("MANUAL") @map("trigger_kind") @db.VarChar(12)
+  changeReasons      Json     @default("[]") @map("change_reasons")
+  previousFitScore   Int?     @map("previous_fit_score")
+  rescoreRunId       String?  @map("rescore_run_id") @db.Uuid
   tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   match              OpportunityMatch @relation(fields: [tenantId, opportunityMatchId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
 
@@ -888,6 +955,139 @@ model OpportunityScoreRevision {
   @@unique([tenantId, opportunityMatchId, revision])
   @@index([tenantId, opportunityMatchId], map: "opportunity_score_revision_tenant_match_idx")
   @@map("opportunity_score_revision")
+}
+
+// Per-tenant background re-scoring policy. A tenant without a row uses the
+// defaults written in the guarded SQL functions.
+model DiscoverRescorePolicy {
+  tenantId         String    @id @map("tenant_id") @db.Uuid
+  enabled          Boolean   @default(true)
+  intervalMinutes  Int       @default(1440) @map("interval_minutes")
+  debounceSeconds  Int       @default(60) @map("debounce_seconds")
+  maxMatchesPerRun Int       @default(200) @map("max_matches_per_run")
+  requestedAt      DateTime? @map("requested_at") @db.Timestamptz
+  updatedBy        String?   @map("updated_by") @db.Uuid
+  updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz
+  tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@map("discover_rescore_policy")
+}
+
+// One background re-scoring run. At most one RUNNING run per tenant (partial
+// unique index in SQL); a run whose lease expired is recovered by the next claim.
+model DiscoverRescoreRun {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  triggerKind    String    @map("trigger_kind") @db.VarChar(12)
+  status         String    @default("RUNNING") @db.VarChar(12)
+  fenceToken     BigInt    @default(1) @map("fence_token")
+  worker         String    @db.VarChar(120)
+  jobKey         String    @map("job_key") @db.VarChar(200)
+  leaseSeconds   Int       @map("lease_seconds")
+  leaseExpiresAt DateTime  @map("lease_expires_at") @db.Timestamptz
+  recoveredFrom  String?   @map("recovered_from") @db.Uuid
+  examined       Int       @default(0)
+  rescored       Int       @default(0)
+  failed         Int       @default(0)
+  errorCode      String?   @map("error_code") @db.VarChar(64)
+  startedAt      DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt     DateTime? @map("finished_at") @db.Timestamptz
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, startedAt], map: "discover_rescore_run_tenant_started_idx")
+  @@map("discover_rescore_run")
+}
+
+// A configured discovery source. The member who created it confirmed the
+// workspace may use it under the source's terms. credentialRef names a worker
+// environment variable; the credential itself is never stored.
+model DemandSource {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId            String    @map("tenant_id") @db.Uuid
+  kind                String    @db.VarChar(20)
+  category            String    @db.VarChar(24)
+  name                String    @db.VarChar(120)
+  config              Json      @default("{}")
+  credentialRef       String?   @map("credential_ref") @db.VarChar(48)
+  enabled             Boolean   @default(true)
+  pollIntervalMinutes Int       @default(360) @map("poll_interval_minutes")
+  maxItemsPerPoll     Int       @default(50) @map("max_items_per_poll")
+  termsConfirmedBy    String    @map("terms_confirmed_by") @db.Uuid
+  termsConfirmedAt    DateTime  @default(now()) @map("terms_confirmed_at") @db.Timestamptz
+  nextPollAt          DateTime? @map("next_poll_at") @db.Timestamptz
+  lastPolledAt        DateTime? @map("last_polled_at") @db.Timestamptz
+  consecutiveFailures Int       @default(0) @map("consecutive_failures")
+  lastErrorCode       String?   @map("last_error_code") @db.VarChar(64)
+  createdBy           String    @map("created_by") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  archivedAt          DateTime? @map("archived_at") @db.Timestamptz
+  tenant              Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  discovered          DiscoveredSignal[]
+  pollRuns            SourcePollRun[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, createdAt], map: "demand_source_tenant_idx")
+  @@map("demand_source")
+}
+
+// Structured metadata about one discovered item: never the full article.
+model DiscoveredSignal {
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String        @map("tenant_id") @db.Uuid
+  sourceId       String        @map("source_id") @db.Uuid
+  dedupeKey      String        @map("dedupe_key") @db.Char(64)
+  sourceUrl      String        @map("source_url") @db.VarChar(2048)
+  title          String        @db.VarChar(200)
+  excerpt        String        @default("") @db.VarChar(500)
+  publishedAt    DateTime?     @map("published_at") @db.Timestamptz
+  industry       String?       @db.VarChar(40)
+  geography      Json          @default("[]")
+  demandCategory String        @map("demand_category") @db.VarChar(20)
+  confidenceBps  Int           @map("confidence_bps")
+  evidence       Json          @default("[]")
+  matches        Json          @default("[]")
+  status         String        @default("NEW") @db.VarChar(12)
+  demandSignalId String?       @map("demand_signal_id") @db.Uuid
+  decidedBy      String?       @map("decided_by") @db.Uuid
+  decidedAt      DateTime?     @map("decided_at") @db.Timestamptz
+  pollRunId      String?       @map("poll_run_id") @db.Uuid
+  discoveredAt   DateTime      @default(now()) @map("discovered_at") @db.Timestamptz
+  tenant         Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  source         DemandSource  @relation(fields: [tenantId, sourceId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  demandSignal   DemandSignal? @relation(fields: [tenantId, demandSignalId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, dedupeKey])
+  @@index([tenantId, status, confidenceBps], map: "discovered_signal_tenant_status_idx")
+  @@index([tenantId, sourceId], map: "discovered_signal_tenant_source_idx")
+  @@map("discovered_signal")
+}
+
+// One poll of one source. At most one RUNNING poll per source (partial unique
+// index in SQL); an expired lease is recovered by the next claim.
+model SourcePollRun {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String       @map("tenant_id") @db.Uuid
+  sourceId       String       @map("source_id") @db.Uuid
+  status         String       @default("RUNNING") @db.VarChar(12)
+  fenceToken     BigInt       @default(1) @map("fence_token")
+  worker         String       @db.VarChar(120)
+  leaseSeconds   Int          @map("lease_seconds")
+  leaseExpiresAt DateTime     @map("lease_expires_at") @db.Timestamptz
+  fetched        Int          @default(0)
+  stored         Int          @default(0)
+  duplicates     Int          @default(0)
+  skipped        Int          @default(0)
+  errorCode      String?      @map("error_code") @db.VarChar(64)
+  startedAt      DateTime     @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt     DateTime?    @map("finished_at") @db.Timestamptz
+  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  source         DemandSource @relation(fields: [tenantId, sourceId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, startedAt], map: "source_poll_run_tenant_started_idx")
+  @@map("source_poll_run")
 }
 
 // Links a capability to the offerings that deliver it. Only active links to
@@ -945,8 +1145,10 @@ model ToolRegistry {
   key         String @id @db.VarChar(64)
   riskClass   String @map("risk_class") @db.VarChar(24)
   description String @db.VarChar(200)
+  approvalCategory String? @map("approval_category") @db.VarChar(24)
   tenantTools TenantToolConfig[]
   tasks       AgentTask[]
+  approvals   ToolApprovalRequest[]
 
   @@map("tool_registry")
 }
@@ -1019,11 +1221,66 @@ model AgentRun {
   tasks             AgentTask[]
   ledger            BudgetLedger[]
   occurrences       ScheduleOccurrence[]
+  artifacts         AgentArtifact[]
+  approvals         ToolApprovalRequest[]
 
   @@unique([tenantId, id])
   @@index([tenantId, goalId], map: "agent_run_tenant_id_goal_idx")
   @@index([tenantId, createdAt], map: "agent_run_tenant_id_created_idx")
   @@map("agent_run")
+}
+
+// A reviewable output of one tool call: a draft, an analysis or a report.
+model AgentArtifact {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  agentRunId String    @map("agent_run_id") @db.Uuid
+  ordinal    Int
+  kind       String    @db.VarChar(24)
+  title      String    @db.VarChar(200)
+  content    Json
+  status     String    @default("DRAFT") @db.VarChar(12)
+  decidedBy  String?   @map("decided_by") @db.Uuid
+  decidedAt  DateTime? @map("decided_at") @db.Timestamptz
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  run        AgentRun  @relation(fields: [tenantId, agentRunId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  approvals  ToolApprovalRequest[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, createdAt], map: "agent_artifact_tenant_created_idx")
+  @@map("agent_artifact")
+}
+
+// An external-effect tool call awaiting (or past) a member's decision. The
+// decision is bound to payloadHash; content is immutable (SQL trigger).
+model ToolApprovalRequest {
+  id          String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String         @map("tenant_id") @db.Uuid
+  agentRunId  String         @map("agent_run_id") @db.Uuid
+  ordinal     Int
+  toolKey     String         @map("tool_key") @db.VarChar(64)
+  category    String         @db.VarChar(24)
+  artifactId  String?        @map("artifact_id") @db.Uuid
+  payload     Json
+  payloadHash String         @map("payload_hash") @db.Char(64)
+  status      String         @default("PENDING") @db.VarChar(20)
+  reason      String?        @db.VarChar(500)
+  decidedBy   String?        @map("decided_by") @db.Uuid
+  decidedAt   DateTime?      @map("decided_at") @db.Timestamptz
+  executedAt  DateTime?      @map("executed_at") @db.Timestamptz
+  result      Json?
+  requestedAt DateTime       @default(now()) @map("requested_at") @db.Timestamptz
+  tenant      Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  run         AgentRun       @relation(fields: [tenantId, agentRunId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  tool        ToolRegistry   @relation(fields: [toolKey], references: [key], onDelete: Restrict, onUpdate: NoAction)
+  artifact    AgentArtifact? @relation(fields: [tenantId, artifactId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  decider     TenantMember?  @relation("ToolApprovalDecider", fields: [tenantId, decidedBy], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, agentRunId, ordinal])
+  @@index([tenantId, status, requestedAt], map: "tool_approval_request_tenant_status_idx")
+  @@map("tool_approval_request")
 }
 
 model AgentTask {
@@ -1032,8 +1289,9 @@ model AgentTask {
   agentRunId  String   @map("agent_run_id") @db.Uuid
   ordinal     Int
   toolKey     String   @map("tool_key") @db.VarChar(64)
-  status      String   @db.VarChar(16)
+  status      String   @db.VarChar(20)
   output      Json     @default("{}") @db.JsonB
+  input       Json     @default("{}")
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
   tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   run         AgentRun @relation(fields: [tenantId, agentRunId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)

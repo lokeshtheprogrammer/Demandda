@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./agent-tools": {
+      "types": "./dist/agent-tools.d.ts",
+      "import": "./dist/agent-tools.js"
+    },
     "./ai-runs": {
       "types": "./dist/ai-runs.d.ts",
       "import": "./dist/ai-runs.js"
@@ -26,6 +30,18 @@
     "./matching": {
       "types": "./dist/matching.d.ts",
       "import": "./dist/matching.js"
+    },
+    "./demand-discovery": {
+      "types": "./dist/demand-discovery.d.ts",
+      "import": "./dist/demand-discovery.js"
+    },
+    "./outreach": {
+      "types": "./dist/outreach.d.ts",
+      "import": "./dist/outreach.js"
+    },
+    "./opportunity-scoring": {
+      "types": "./dist/opportunity-scoring.d.ts",
+      "import": "./dist/opportunity-scoring.js"
     },
     "./embedding": {
       "types": "./dist/embedding.d.ts",

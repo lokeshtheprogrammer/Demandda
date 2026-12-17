@@ -191,3 +191,53 @@ test("the happy path returns the body and pins the first vetted address", async 
   assert.equal(request.calls[0].url.hostname, "shop.example.invalid");
   assert.equal(request.calls[0].headers["accept-encoding"], "identity");
 });
+
+test("extra headers reach the original host but never follow a cross-host redirect", async () => {
+  const resolve = fakeResolve({
+    "api.example.com": [publicA],
+    "elsewhere.example.net": [publicB],
+  });
+  const request = fakeRequest((req) =>
+    req.url.host === "api.example.com" && req.url.pathname === "/start"
+      ? { status: 302, headers: { location: "/next" } }
+      : req.url.host === "api.example.com"
+        ? {
+            status: 302,
+            headers: { location: "https://elsewhere.example.net/land" },
+          }
+        : {
+            status: 200,
+            headers: { "content-type": "application/json" },
+            body: ["{}"],
+          },
+  );
+  await safeFetch("https://api.example.com/start", {
+    resolve,
+    request,
+    extraHeaders: { authorization: "Bearer fixture-only" },
+  });
+  assert.equal(request.calls[0].headers.authorization, "Bearer fixture-only");
+  assert.equal(request.calls[1].headers.authorization, "Bearer fixture-only");
+  assert.equal(request.calls[2].headers.authorization, undefined);
+  assert.equal(request.calls[2].headers["user-agent"], "demandda-fetcher/1");
+});
+
+test("extra headers are dropped on a redirect from HTTPS to HTTP on the same host", async () => {
+  const resolve = fakeResolve({ "api.example.com": [publicA] });
+  const request = fakeRequest((req) =>
+    req.url.protocol === "https:"
+      ? { status: 302, headers: { location: "http://api.example.com/plain" } }
+      : {
+          status: 200,
+          headers: { "content-type": "application/json" },
+          body: ["{}"],
+        },
+  );
+  await safeFetch("https://api.example.com/start", {
+    resolve,
+    request,
+    extraHeaders: { authorization: "Bearer fixture-only" },
+  });
+  assert.equal(request.calls[0].headers.authorization, "Bearer fixture-only");
+  assert.equal(request.calls[1].headers.authorization, undefined);
+});

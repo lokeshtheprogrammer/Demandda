@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Pool } from "pg";
 import { postgresLeaseStore } from "../dist/lease-store.js";
 import { postgresGates } from "../dist/gates.js";
+import { postgresRescoreStore } from "../dist/rescore.js";
 
 // Runs against live PostgreSQL as the engagement worker role when
 // DEMANDDA_TEST_WORKER_DATABASE_URL is set (CI provides it). It proves the lease
@@ -40,6 +41,29 @@ test(
         [10],
       );
       assert.ok(Array.isArray(due.rows));
+
+      // Background re-scoring reads due tenants across forced RLS, and refuses
+      // to claim or read runs for a tenant that does not exist.
+      const rescore = postgresRescoreStore({ query });
+      assert.ok(Array.isArray(await rescore.dueTenants(10)));
+      assert.deepEqual(
+        await rescore.claim(
+          unknownTenant,
+          "EVENT",
+          "live-test",
+          "live-test",
+          60,
+        ),
+        { ok: false, code: "TENANT_NOT_FOUND" },
+      );
+      assert.deepEqual(
+        await rescore.candidates(unknownTenant, unknownRun, 1, 10),
+        { ok: false, code: "TENANT_NOT_FOUND" },
+      );
+      await assert.rejects(
+        query("SELECT id FROM public.discover_rescore_run LIMIT 1", []),
+        { code: "42501" },
+      );
 
       // The worker role has no direct table access to agent runs.
       await assert.rejects(

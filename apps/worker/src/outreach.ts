@@ -418,6 +418,13 @@ type StoredMessage = {
   settings: Record<string, unknown>;
 };
 
+// Codes returned by outreach_message when a claimed message must not be sent:
+// the recipient was suppressed or the kill switch engaged after the claim.
+const BLOCKED_AFTER_CLAIM = new Set([
+  "RECIPIENT_SUPPRESSED",
+  "KILL_SWITCH_ENGAGED",
+]);
+
 const CREDENTIAL_PREFIX = "OUTREACH_CREDENTIAL_";
 const MIN_SECRET_LENGTH = 32;
 
@@ -569,17 +576,15 @@ export async function runOutreachCycle(options: {
       worker,
       row.outbox_id,
     ]);
-    const stored = read.rows[0]?.result?.data;
-    if (!stored) {
+    const reply = read.rows[0]?.result ?? {};
+    const stored = reply.data;
+    if (!stored && !BLOCKED_AFTER_CLAIM.has(reply.code ?? "")) {
       log({ event: "outreach_lease_lost", outboxId: row.outbox_id });
       continue;
     }
-    const outcome = await deliver(
-      stored,
-      options.senders,
-      options.env,
-      options.now(),
-    );
+    const outcome = stored
+      ? await deliver(stored, options.senders, options.env, options.now())
+      : notSent(reply.code ?? "BLOCKED");
     await db.query("SELECT engagement_record_outcome($1, $2, $3, $4, $5)", [
       worker,
       row.outbox_id,

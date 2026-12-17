@@ -253,4 +253,109 @@ BEGIN
     END;
 END $$;
 
+-- 5. A message claimed and then suppressed is never sent, and ends FAILED.
+--    The reconciliation sweep runs under the worker role.
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    lead text;
+    draft text;
+    a uuid := '20000000-0000-4000-8000-000000000001';
+    owner text := 'synthetic-outreach-owner';
+    reviewer text := 'synthetic-outreach-reviewer';
+    sam_hash text := encode(sha256(convert_to('EMAIL' || chr(10) || 'sam@example.com', 'UTF8')), 'hex');
+BEGIN
+    res := public.workspace_engagement(owner, a, 'create_lead', '{"displayName":"Sam","sourceKind":"OUTBOUND"}'::jsonb, 'or-50');
+    lead := res->'data'->>'id';
+    res := public.workspace_engagement(owner, a, 'record_consent', jsonb_build_object('leadId', lead, 'status', 'GRANTED', 'source', 'Signed form'), 'or-51');
+    res := public.workspace_engagement(owner, a, 'create_draft', jsonb_build_object('leadId', lead,
+        'destination', 'email:sam@example.com', 'payload', E'Subject: Sam\n\nHi Sam {unsubscribe_link}',
+        'costMicro', '0', 'currency', 'INR', 'expiresAt', (now() + interval '7 days')::text), 'or-52');
+    draft := res->'data'->>'id';
+    res := public.workspace_engagement(reviewer, a, 'review_draft', jsonb_build_object('draftId', draft, 'decision', 'APPROVE'), 'or-53');
+    res := public.workspace_outreach(owner, a, 'dispatch', jsonb_build_object('draftId', draft, 'channel', 'EMAIL', 'recipientHash', sam_hash), 'or-54');
+    IF res->'data'->>'status' <> 'PENDING' THEN RAISE EXCEPTION 'Dispatch to Sam refused: %', res; END IF;
+    PERFORM set_config('outreach_test.sam_hash', sam_hash, true);
+END $$;
+
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    claimed record;
+    res jsonb;
+BEGIN
+    SELECT * INTO claimed FROM public.outreach_claim_outbox('mail-worker', 10, 60);
+    IF claimed.provider IS DISTINCT FROM 'EMAIL_SMTP' THEN RAISE EXCEPTION 'Sam not claimed: %', claimed; END IF;
+    PERFORM set_config('outreach_test.sam_outbox', claimed.outbox_id::text, true);
+END $$;
+
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    a uuid := '20000000-0000-4000-8000-000000000001';
+BEGIN
+    res := public.workspace_outreach('synthetic-outreach-owner', a, 'suppress', jsonb_build_object('channel', 'EMAIL',
+        'recipientHash', current_setting('outreach_test.sam_hash'), 'reason', 'MANUAL', 'addressHint', 's***@example.com'), 'or-55');
+    IF res->>'code' IS NOT NULL THEN RAISE EXCEPTION 'Suppression after claim refused: %', res; END IF;
+END $$;
+
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    res jsonb;
+    sent integer := 0;
+BEGIN
+    res := public.outreach_message('mail-worker', current_setting('outreach_test.sam_outbox')::uuid);
+    IF res->>'code' <> 'RECIPIENT_SUPPRESSED' THEN RAISE EXCEPTION 'Suppressed message still readable for send: %', res; END IF;
+    IF res ? 'data' THEN sent := 1; END IF;
+    IF sent <> 0 THEN RAISE EXCEPTION 'Message returned with a send payload'; END IF;
+END $$;
+RESET ROLE;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM outbox_event
+                   WHERE id = current_setting('outreach_test.sam_outbox')::uuid
+                     AND status = 'FAILED' AND last_error = 'RECIPIENT_SUPPRESSED') THEN
+        RAISE EXCEPTION 'Suppressed-after-claim row not finalised as FAILED';
+    END IF;
+END $$;
+
+-- 6. The reconciliation sweep runs under the worker role and reports a count.
+SET LOCAL ROLE demandda_engagement_worker;
+DO $$
+DECLARE
+    moved integer;
+BEGIN
+    moved := public.worker_reconcile_stranded_approvals(600);
+    IF moved IS NULL OR moved < 0 THEN RAISE EXCEPTION 'Reconcile sweep returned %', moved; END IF;
+    BEGIN
+        PERFORM public.worker_reconcile_stranded_approvals(5);
+        RAISE EXCEPTION 'Reconcile accepted an age below one minute';
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM NOT LIKE 'INVALID_AGENT%' THEN RAISE; END IF;
+    END;
+END $$;
+RESET ROLE;
+
+-- 7. Email bounce feed: an authenticated event is recorded once, replays are
+--    refused, unknown rows and unknown event kinds are rejected.
+SET LOCAL ROLE demandda_identity;
+DO $$
+DECLARE
+    res jsonb;
+    sam_outbox uuid := current_setting('outreach_test.sam_outbox')::uuid;
+BEGIN
+    res := public.outreach_record_email_event(sam_outbox, 'mail-evt-1', repeat('c', 64), 'BOUNCED', '550 unknown user', now());
+    IF NOT (res ? 'data') THEN RAISE EXCEPTION 'Bounce not recorded: %', res; END IF;
+    res := public.outreach_record_email_event(sam_outbox, 'mail-evt-1', repeat('c', 64), 'BOUNCED', '550 unknown user', now());
+    IF res->>'code' <> 'DUPLICATE_EVENT' THEN RAISE EXCEPTION 'Replayed bounce accepted: %', res; END IF;
+    res := public.outreach_record_email_event(gen_random_uuid(), 'mail-evt-2', repeat('d', 64), 'BOUNCED', '', now());
+    IF res->>'code' <> 'OUTBOX_NOT_FOUND' THEN RAISE EXCEPTION 'Unknown outbox row accepted: %', res; END IF;
+    res := public.outreach_record_email_event(sam_outbox, 'mail-evt-3', repeat('e', 64), 'DELIVERED', '', now());
+    IF res->>'code' <> 'INVALID_OUTREACH' THEN RAISE EXCEPTION 'Non-bounce event accepted: %', res; END IF;
+END $$;
+RESET ROLE;
+
 ROLLBACK;

@@ -447,36 +447,58 @@ test("WhatsApp sends a template when configured, plain text otherwise, to the bo
   assert.equal(unbound.outcome, "NOT_SENT");
 });
 
-// The message is re-checked under the lease just before send. A recipient
-// suppressed or a kill switch engaged after the claim must never reach a sender.
-for (const code of ["RECIPIENT_SUPPRESSED", "KILL_SWITCH_ENGAGED"]) {
-  test(`a claimed message is not sent when the re-check returns ${code}`, async () => {
-    const db = fakeDb(
-      [{ outbox_id: outbox, tenant_id: tenant, provider: "EMAIL_SMTP" }],
-      {},
-    );
-    const original = db.query;
-    db.query = async (sql, params) =>
-      sql.includes("outreach_message")
-        ? { rows: [{ result: { code } }] }
-        : original(sql, params);
-    const sent = [];
-    const result = await runOutreachCycle(
-      options(db, {
-        EMAIL_SMTP: async (message) => {
-          sent.push(message);
-          return { outcome: "SENT", providerReference: "smtp-1" };
-        },
-      }),
-    );
-    assert.equal(sent.length, 0);
-    assert.deepEqual(result, { claimed: 1, sent: 0, notSent: 1, unknown: 0 });
-    assert.deepEqual(outcomeCall(db).params, [
-      "outreach-test",
-      outbox,
-      "NOT_SENT",
-      null,
-      code,
-    ]);
-  });
-}
+// The message is re-checked under the lease just before send.
+test("a claimed message whose recipient was suppressed after the claim is never sent", async () => {
+  const db = fakeDb(
+    [{ outbox_id: outbox, tenant_id: tenant, provider: "EMAIL_SMTP" }],
+    {},
+  );
+  const original = db.query;
+  db.query = async (sql, params) =>
+    sql.includes("outreach_message")
+      ? { rows: [{ result: { code: "RECIPIENT_SUPPRESSED" } }] }
+      : original(sql, params);
+  const sent = [];
+  const result = await runOutreachCycle(
+    options(db, {
+      EMAIL_SMTP: async (message) => {
+        sent.push(message);
+        return { outcome: "SENT", providerReference: "smtp-1" };
+      },
+    }),
+  );
+  assert.equal(sent.length, 0);
+  assert.deepEqual(result, { claimed: 1, sent: 0, notSent: 1, unknown: 0 });
+  // The database already finalised the row, so the worker records nothing more.
+  assert.equal(outcomeCall(db), undefined);
+});
+
+test("a claimed message is held as NOT_SENT while the kill switch is engaged", async () => {
+  const db = fakeDb(
+    [{ outbox_id: outbox, tenant_id: tenant, provider: "EMAIL_SMTP" }],
+    {},
+  );
+  const original = db.query;
+  db.query = async (sql, params) =>
+    sql.includes("outreach_message")
+      ? { rows: [{ result: { code: "KILL_SWITCH_ENGAGED" } }] }
+      : original(sql, params);
+  const sent = [];
+  const result = await runOutreachCycle(
+    options(db, {
+      EMAIL_SMTP: async (message) => {
+        sent.push(message);
+        return { outcome: "SENT", providerReference: "smtp-1" };
+      },
+    }),
+  );
+  assert.equal(sent.length, 0);
+  assert.deepEqual(result, { claimed: 1, sent: 0, notSent: 1, unknown: 0 });
+  assert.deepEqual(outcomeCall(db).params, [
+    "outreach-test",
+    outbox,
+    "NOT_SENT",
+    null,
+    "KILL_SWITCH_ENGAGED",
+  ]);
+});

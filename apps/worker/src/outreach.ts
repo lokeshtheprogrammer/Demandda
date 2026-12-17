@@ -418,8 +418,9 @@ type StoredMessage = {
   settings: Record<string, unknown>;
 };
 
-// Codes returned by outreach_message when a claimed message must not be sent:
-// the recipient was suppressed or the kill switch engaged after the claim.
+// outreach_message returns these codes when a claimed message must not be sent.
+// A suppressed recipient is finalised by the database; a kill switch returns the
+// row to the queue through a NOT_SENT outcome.
 const BLOCKED_AFTER_CLAIM = new Set([
   "RECIPIENT_SUPPRESSED",
   "KILL_SWITCH_ENGAGED",
@@ -577,6 +578,18 @@ export async function runOutreachCycle(options: {
       row.outbox_id,
     ]);
     const reply = read.rows[0]?.result ?? {};
+    if (reply.code === "RECIPIENT_SUPPRESSED") {
+      // The database has already finalised this row as FAILED.
+      result.notSent += 1;
+      log({
+        event: "outreach_attempt",
+        outboxId: row.outbox_id,
+        provider: row.provider,
+        outcome: "NOT_SENT",
+        error: reply.code,
+      });
+      continue;
+    }
     const stored = reply.data;
     if (!stored && !BLOCKED_AFTER_CLAIM.has(reply.code ?? "")) {
       log({ event: "outreach_lease_lost", outboxId: row.outbox_id });

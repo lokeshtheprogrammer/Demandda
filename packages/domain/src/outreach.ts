@@ -324,3 +324,59 @@ export function parseWhatsAppWebhook(
   }
   return events;
 }
+
+export type EmailEvent = {
+  id: string;
+  outboxId: string;
+  event: "BOUNCED" | "COMPLAINED";
+  detail: string;
+  occurredAt: Date;
+};
+
+const OUTBOX_ID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_EMAIL_EVENTS = 100;
+
+// Parses a signed batch of provider bounce or complaint events. Returns null for
+// any malformed batch, so a partly valid batch is never half recorded.
+export function parseEmailEvents(body: unknown): EmailEvent[] | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const events = (body as { events?: unknown }).events;
+  if (
+    !Array.isArray(events) ||
+    events.length < 1 ||
+    events.length > MAX_EMAIL_EVENTS
+  )
+    return null;
+  const parsed: EmailEvent[] = [];
+  for (const item of events) {
+    if (!item || typeof item !== "object") return null;
+    const record = item as Record<string, unknown>;
+    const id = typeof record.id === "string" ? record.id : "";
+    const outboxId = typeof record.outboxId === "string" ? record.outboxId : "";
+    const kind = record.event;
+    const detail =
+      record.detail === undefined
+        ? ""
+        : typeof record.detail === "string"
+          ? record.detail
+          : null;
+    const occurredAt =
+      typeof record.occurredAt === "string"
+        ? new Date(record.occurredAt)
+        : null;
+    if (
+      id.length < 1 ||
+      id.length > 128 ||
+      !OUTBOX_ID_RE.test(outboxId) ||
+      (kind !== "BOUNCED" && kind !== "COMPLAINED") ||
+      detail === null ||
+      detail.length > 300 ||
+      occurredAt === null ||
+      Number.isNaN(occurredAt.getTime())
+    )
+      return null;
+    parsed.push({ id, outboxId, event: kind, detail, occurredAt });
+  }
+  return parsed;
+}

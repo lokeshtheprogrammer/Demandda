@@ -94,6 +94,13 @@ const rescoreSweepMs = boundedInt(
   10_000,
   3_600_000,
 );
+// An APPROVED approval with no recorded execution for this long is stranded.
+const STRANDED_APPROVAL_SECONDS = boundedInt(
+  "STRANDED_APPROVAL_SECONDS",
+  600,
+  60,
+  86400,
+);
 const rescoreLeaseSeconds = boundedInt("RESCORE_LEASE_SECONDS", 120, 30, 3600);
 const rescoreStore = workerDb ? postgresRescoreStore(workerDb) : null;
 const discoveryQueue =
@@ -366,6 +373,31 @@ const runSweep =
       }, rescoreSweepMs)
     : null;
 
+// Approvals left APPROVED after a crash between decide and record_execution are
+// moved to MANUAL_ACTION for a person to reconcile. Never executed again here.
+let reconciling = false;
+const reconcileSweep = workerPool
+  ? setInterval(() => {
+      if (reconciling) return;
+      reconciling = true;
+      void workerPool
+        .query(
+          "SELECT public.worker_reconcile_stranded_approvals($1::integer) AS moved",
+          [STRANDED_APPROVAL_SECONDS],
+        )
+        .then((result) => {
+          const moved = Number(result.rows[0]?.moved ?? 0);
+          if (moved > 0) log({ event: "approvals_reconciled", count: moved });
+        })
+        .catch((error: unknown) =>
+          log({ event: "approval_reconcile_failed", ...describeError(error) }),
+        )
+        .finally(() => {
+          reconciling = false;
+        });
+    }, 60_000)
+  : null;
+
 // Live outreach: claims channel rows (suppression, kill switch, verification
 // and rate limits are applied in the database) and sends them. It never
 // overlaps itself.
@@ -400,6 +432,7 @@ const outreachLoop = workerDb
 const stop = () => {
   if (outreachLoop) clearInterval(outreachLoop);
   if (runSweep) clearInterval(runSweep);
+  if (reconcileSweep) clearInterval(reconcileSweep);
   if (sweep) clearInterval(sweep);
   if (sourceSweep) clearInterval(sourceSweep);
   void Promise.all([

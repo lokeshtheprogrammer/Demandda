@@ -4,6 +4,7 @@ import type { FastifyAdapter } from "@nestjs/platform-fastify";
 import {
   parseDestination,
   parseWhatsAppWebhook,
+  parseEmailEvents,
   recipientHash,
   verifyMetaSignature,
   verifyUnsubscribeToken,
@@ -198,6 +199,32 @@ export function whatsappAccountAllowed(
 
 const rawBodies = new WeakMap<object, Buffer>();
 const MAX_WEBHOOK_BYTES = 256 * 1024;
+const MIN_EVENTS_SECRET_LENGTH = 32;
+
+// Reads a webhook body once, keeps the exact bytes for signature checks, and
+// hands the parser an equivalent stream.
+async function captureRawBody(
+  request: object,
+  payload: AsyncIterable<unknown>,
+): Promise<Readable> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of payload) {
+    const buffer = Buffer.isBuffer(chunk)
+      ? chunk
+      : Buffer.from(chunk as Uint8Array);
+    size += buffer.length;
+    if (size > MAX_WEBHOOK_BYTES) {
+      throw Object.assign(new Error("Webhook body too large"), {
+        statusCode: 413,
+      });
+    }
+    chunks.push(buffer);
+  }
+  const raw = Buffer.concat(chunks);
+  rawBodies.set(request, raw);
+  return Readable.from([raw]);
+}
 
 function sameSecret(given: string, expected: string) {
   const a = Buffer.from(given);
@@ -487,23 +514,7 @@ export function registerOutreach(
   server.route({
     method: "POST",
     url: "/api/v1/webhooks/whatsapp",
-    preParsing: async (request, _reply, payload) => {
-      const chunks: Buffer[] = [];
-      let size = 0;
-      for await (const chunk of payload) {
-        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        size += buffer.length;
-        if (size > MAX_WEBHOOK_BYTES) {
-          throw Object.assign(new Error("Webhook body too large"), {
-            statusCode: 413,
-          });
-        }
-        chunks.push(buffer);
-      }
-      const raw = Buffer.concat(chunks);
-      rawBodies.set(request, raw);
-      return Readable.from([raw]);
-    },
+    preParsing: (request, _reply, payload) => captureRawBody(request, payload),
     async handler(request, reply) {
       const appSecret = process.env.WHATSAPP_APP_SECRET;
       if (!store || !appSecret)
@@ -548,6 +559,58 @@ export function registerOutreach(
         }
       } catch {
         // Meta retries on non-2xx; a transient database error should be retried.
+        return reply.code(503).send({ code: "OUTREACH_SERVICE_UNAVAILABLE" });
+      }
+      return reply
+        .code(200)
+        .send({ data: { received: events.length, recorded } });
+    },
+  });
+
+  // Bounce and complaint events from the email provider integration. Each batch
+  // is signed with EMAIL_EVENTS_SECRET; the outbox row named by each event gives
+  // the tenant, so no recipient address is accepted.
+  server.route({
+    method: "POST",
+    url: "/api/v1/webhooks/email-events",
+    preParsing: (request, _reply, payload) => captureRawBody(request, payload),
+    async handler(request, reply) {
+      const secret = process.env.EMAIL_EVENTS_SECRET;
+      if (!store || !secret || secret.length < MIN_EVENTS_SECRET_LENGTH)
+        return reply.code(503).send({ code: "WEBHOOK_NOT_CONFIGURED" });
+      const raw = rawBodies.get(request) ?? Buffer.alloc(0);
+      const signature = request.headers["x-demandda-signature"];
+      if (
+        !verifyMetaSignature(
+          raw,
+          Array.isArray(signature) ? signature[0] : signature,
+          secret,
+        )
+      ) {
+        return reply.code(401).send({ code: "BAD_SIGNATURE" });
+      }
+      const events = parseEmailEvents(request.body);
+      if (!events) return reply.code(422).send({ code: "INVALID_OUTREACH" });
+      const payloadSha = createHash("sha256").update(raw).digest("hex");
+      let recorded = 0;
+      try {
+        for (const event of events) {
+          const { rows } = await store.pool.query<{ result: Result }>(
+            "SELECT outreach_record_email_event($1, $2, $3, $4, $5, $6::timestamptz) AS result",
+            [
+              event.outboxId,
+              event.id,
+              payloadSha,
+              event.event,
+              event.detail,
+              event.occurredAt.toISOString(),
+            ],
+          );
+          if ("data" in rows[0].result) recorded += 1;
+        }
+      } catch {
+        // A transient database error is retried by the sender; replays are
+        // deduplicated by event id, so a retried batch is safe.
         return reply.code(503).send({ code: "OUTREACH_SERVICE_UNAVAILABLE" });
       }
       return reply

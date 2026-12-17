@@ -335,3 +335,37 @@ test("a WhatsApp phone number ID binds only when the operator allow-lists it for
     false,
   );
 });
+
+test("the email event webhook fails closed without a configured store and secret", async (t) => {
+  const app = await createApp();
+  t.after(() => app.close());
+  await app.init();
+  const previous = process.env.EMAIL_EVENTS_SECRET;
+  delete process.env.EMAIL_EVENTS_SECRET;
+  const body = JSON.stringify({
+    events: [
+      {
+        id: "evt-1",
+        outboxId: "77777777-7777-4777-8777-777777777777",
+        event: "BOUNCED",
+      },
+    ],
+  });
+  const unconfigured = await app.inject({
+    method: "POST",
+    url: "/api/v1/webhooks/email-events",
+    headers: { "content-type": "application/json" },
+    payload: body,
+  });
+  assert.equal(unconfigured.statusCode, 503);
+  process.env.EMAIL_EVENTS_SECRET = "short";
+  const shortSecret = await app.inject({
+    method: "POST",
+    url: "/api/v1/webhooks/email-events",
+    headers: { "content-type": "application/json" },
+    payload: body,
+  });
+  assert.equal(shortSecret.statusCode, 503);
+  if (previous === undefined) delete process.env.EMAIL_EVENTS_SECRET;
+  else process.env.EMAIL_EVENTS_SECRET = previous;
+});

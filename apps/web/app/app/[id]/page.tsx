@@ -84,7 +84,7 @@ export default async function WorkspaceHome({
       </p>
       <p>
         <Link href={`/app/${id}/agent`}>
-          AI employee tools, drafts and approvals
+          Tool approvals, drafts and reports
         </Link>
       </p>
       <p>

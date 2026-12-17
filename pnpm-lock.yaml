@@ -113,8 +113,8 @@ importers:
         specifier: 5.11.1
         version: 5.11.1(supports-color@7.2.0)
       nodemailer:
-        specifier: 7.0.13
-        version: 7.0.13
+        specifier: 10.6.2
+        version: 10.6.2
       pg:
         specifier: 8.23.1
         version: 8.23.1
@@ -1875,9 +1875,9 @@ packages:
     resolution: {integrity: sha512-uSMWN9/XtWzxaE0d9ZNHe00Hda6028AXH3WRjTsK71neiPCSeL5nGSD9MXTQX/6Qx0k7Op1AyyinmIUw9fBzrg==}
     engines: {node: '>=18'}
 
-  nodemailer@7.0.13:
-    resolution: {integrity: sha512-PNDFSJdP+KFgdsG3ZzMXCgquO7I6McjY2vlqILjtJd0hy8wEvtugS9xKRF2NWlPNGxvLCXlTNIae4serI7dinw==}
-    engines: {node: '>=6.0.0'}
+  nodemailer@10.6.2:
+    resolution: {integrity: sha512-YZFYjE+wUnu1/lCmB/maoHrU2S1WEsHX+1+91CBX4YCEuvr+Gh/ZJ0GWlaaUJ0iMfzKwYEBXfOK4YO5QLEbRMw==}
+    engines: {node: '>=20.0.0'}
 
   oauth4webapi@3.8.9:
     resolution: {integrity: sha512-gyn4jpaxyYFm1epl3mwqc1sFShLjT9eq/63JW+Nvk286Lz6FC72pVv/SyhJHxo+sQiHEcjIHs4TtFKX/+Md07A==}
@@ -4146,7 +4146,7 @@ snapshots:
   node-releases@2.0.66:
     optional: true
 
-  nodemailer@7.0.13: {}
+  nodemailer@10.6.2: {}
 
   oauth4webapi@3.8.9: {}
 

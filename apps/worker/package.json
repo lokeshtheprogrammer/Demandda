@@ -20,7 +20,7 @@
     "@demandda/domain": "workspace:*",
     "bullmq": "5.81.6",
     "ioredis": "5.11.1",
-    "nodemailer": "7.0.13",
+    "nodemailer": "10.6.2",
     "pg": "8.23.1"
   },
   "devDependencies": {
